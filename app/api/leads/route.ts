@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { getLeadDb } from '@/lib/firebase-admin';
-import { notifyMarketingLead } from '@/lib/marketing-lead-notification';
+import { notifyMarketingLead, acknowledgeMarketingLead } from '@/lib/marketing-lead-notification';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const emailRe=/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -26,12 +26,14 @@ export async function POST(request:NextRequest) {
   if(get('website'))return NextResponse.json({ok:true}); // honeypot, silently discard
   const name=get('name'),email=get('email'),company=get('company'),message=get('message'),intent=get('intent'),locale=get('locale'),consent=obj.consent===true;
   if(!consent||name.length<2||name.length>100||company.length>150||!emailRe.test(email)||email.length>254||message.length<10||message.length>2500||!intents.has(intent)||!locales.has(locale))return respond(400,'VALIDATION_FAILED');
+  let botVerified=false;
   if(process.env.TURNSTILE_SECRET_KEY){
     const token=get('turnstileToken');if(!token)return respond(400,'BOT_VERIFICATION_REQUIRED');
     const form=new URLSearchParams({secret:process.env.TURNSTILE_SECRET_KEY,response:token});
     const res=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:form,signal:AbortSignal.timeout(5000)});
     if(!res.ok)return respond(503,'VERIFICATION_UNAVAILABLE');
     const result=await res.json() as {success?:boolean};if(!result.success)return respond(403,'BOT_VERIFICATION_FAILED');
+    botVerified=true;
   }
   const ip=request.headers.get('x-real-ip')||request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()||'unknown';
   const now=Date.now();const hour=Math.floor(now/3600000);
@@ -48,6 +50,7 @@ export async function POST(request:NextRequest) {
         name,email:email.toLowerCase(),company,message,intent,locale,consentAt:FieldValue.serverTimestamp(),
         createdAt:FieldValue.serverTimestamp(),status:'new',source:'nixinx.com',schemaVersion:1,
         privacyNoticeVersion:'2026-11-18',internalNotification:{status:'PENDING',provider:'resend'},
+        prospectAcknowledgement:{status:'PENDING',provider:'resend'},
       });
     });
     // The lead is already committed. A transport or audit error must not turn a saved lead into a failed submission.
@@ -69,6 +72,33 @@ export async function POST(request:NextRequest) {
       });
     });
     await leadRef.update({internalNotification:{...notification,provider:'resend',checkedAt:FieldValue.serverTimestamp()}}).catch(()=>{});
+    // Use the same validated address and locale committed above, never an alternate destination supplied by a caller.
+    // Keep the existing internal notification first and share its existing attempt budget.
+    const acknowledgement=await acknowledgeMarketingLead(leadRef.id,email.toLowerCase(),locale,{
+      LEAD_ACKNOWLEDGEMENT_ENABLED:process.env.LEAD_ACKNOWLEDGEMENT_ENABLED,
+      LEAD_NOTIFICATIONS_ENABLED:process.env.LEAD_NOTIFICATIONS_ENABLED,
+      LEAD_NOTIFICATION_DAILY_LIMIT:process.env.LEAD_NOTIFICATION_DAILY_LIMIT,
+      RESEND_API_KEY:process.env.RESEND_API_KEY,
+      RESEND_FROM_EMAIL:process.env.RESEND_FROM_EMAIL,
+      TURNSTILE_SECRET_KEY:process.env.TURNSTILE_SECRET_KEY,
+      LEADS_HASH_SECRET:process.env.LEADS_HASH_SECRET,
+    },botVerified&&notification.status==='ACCEPTED',async limit=>{
+      const day=Math.floor(Date.now()/86400000);
+      const budgetRef=db.collection('marketing_lead_rate_limits').doc('notification-utc-day-'+day);
+      const recipientKey=createHmac('sha256',process.env.LEADS_HASH_SECRET!).update(email.toLowerCase()).digest('hex');
+      const recipientRef=db.collection('marketing_lead_rate_limits').doc('ack-recipient-'+day+'-'+recipientKey);
+      return db.runTransaction(async tx=>{
+        const snapshot=await tx.get(budgetRef);
+        const recipient=await tx.get(recipientRef);
+        const hits=snapshot.exists?snapshot.data()?.hits:0;
+        if(recipient.exists||!Number.isInteger(hits)||hits<0||hits>=limit)return false;
+        const expiresAt=new Date((day+2)*86400000);
+        tx.set(budgetRef,{hits:hits+1,expiresAt},{merge:true});
+        tx.create(recipientRef,{expiresAt});
+        return true;
+      });
+    });
+    await leadRef.update({prospectAcknowledgement:{...acknowledgement,provider:'resend',checkedAt:FieldValue.serverTimestamp()}}).catch(()=>{});
     return NextResponse.json({ok:true},{status:201,headers:{'Cache-Control':'no-store'}});
   }catch(e){
     if(e instanceof Error&&e.message==='RATE_LIMITED')return respond(429,'RATE_LIMITED');
