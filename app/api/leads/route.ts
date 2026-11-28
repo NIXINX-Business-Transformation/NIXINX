@@ -32,8 +32,10 @@ export async function POST(request:NextRequest) {
     const form=new URLSearchParams({secret:process.env.TURNSTILE_SECRET_KEY,response:token});
     const res=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{method:'POST',body:form,signal:AbortSignal.timeout(5000)});
     if(!res.ok)return respond(503,'VERIFICATION_UNAVAILABLE');
-    const result=await res.json() as {success?:boolean};if(!result.success)return respond(403,'BOT_VERIFICATION_FAILED');
-    botVerified=true;
+    const result=await res.json() as {success?:boolean;hostname?:string};if(!result.success)return respond(403,'BOT_VERIFICATION_FAILED');
+    // Only the canonical production host can authorize an external acknowledgement.
+    // Preserve existing lead capture/internal notification behavior.
+    botVerified=result.success===true&&result.hostname==='nixinx.com'&&host==='nixinx.com';
   }
   const ip=request.headers.get('x-real-ip')||request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()||'unknown';
   const now=Date.now();const hour=Math.floor(now/3600000);

@@ -6,18 +6,18 @@ import ts from 'typescript';
 const native=createRequire(import.meta.url);
 const source=file=>ts.transpileModule(fs.readFileSync(new URL(file,import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
 function harness(){
- const rows=new Map(),mail=[];let serial=0,sendStatus=200,failAudit=false,failBudget=false,tail=Promise.resolve();
+ const rows=new Map(),mail=[];let turnstileHostname='nixinx.com';let serial=0,sendStatus=200,failAudit=false,failBudget=false,tail=Promise.resolve();
  const env={LEADS_HASH_SECRET:'fixture',LEAD_NOTIFICATIONS_ENABLED:'false',RESEND_API_KEY:'fixture',RESEND_FROM_EMAIL:'NIXINX <notifications@nixinx.com>',LEAD_NOTIFY_EMAIL:'sales@nixinx.com',LEAD_NOTIFICATION_DAILY_LIMIT:'2'};
  const ref=key=>({key,id:key.split('/').at(-1),update:async value=>{if(failAudit)throw Error('audit unavailable');rows.set(key,{...rows.get(key),...value});}});
  const db={collection:name=>({doc:(id='fixture-lead-'+String(++serial).padStart(8,'0'))=>ref(name+'/'+id)}),runTransaction:fn=>{
   const next=tail.then(async()=>{const writes=[];const tx={get:async r=>{if(failBudget&&r.key.includes('notification-utc-day-'))throw Error('budget unavailable');return {exists:rows.has(r.key),data:()=>rows.get(r.key)};},set:(r,v)=>writes.push([r.key,{...rows.get(r.key),...v}]),create:(r,v)=>writes.push([r.key,v])};const result=await fn(tx);for(const [key,val] of writes)rows.set(key,val);return result;});tail=next.catch(()=>{});return next;}};
- const send=async(url,opts)=>{if(url==='https://challenges.cloudflare.com/turnstile/v0/siteverify')return new Response(JSON.stringify({success:opts.body.get('response')==='verified-token'}));assert.equal(url,'https://api.resend.com/emails');const body=JSON.parse(opts.body);assert.ok([...rows.keys()].some(k=>k==='marketing_leads/'+opts.headers['Idempotency-Key'].split('/')[1]));mail.push({body,headers:opts.headers});if(sendStatus===0)throw Error('network');return new Response(JSON.stringify({id:'01a22349-ab84-7e5f-ba2d-176f4e75c4a3'}),{status:sendStatus});};
+ const send=async(url,opts)=>{if(url==='https://challenges.cloudflare.com/turnstile/v0/siteverify')return new Response(JSON.stringify({success:opts.body.get('response')==='verified-token',hostname:turnstileHostname}));assert.equal(url,'https://api.resend.com/emails');const body=JSON.parse(opts.body);assert.ok([...rows.keys()].some(k=>k==='marketing_leads/'+opts.headers['Idempotency-Key'].split('/')[1]));mail.push({body,headers:opts.headers});if(sendStatus===0)throw Error('network');return new Response(JSON.stringify({id:'01a22349-ab84-7e5f-ba2d-176f4e75c4a3'}),{status:sendStatus});};
  const load=(file,mocks)=>{const module={exports:{}};new Function('require','module','exports','process','fetch',source(file))(id=>Object.hasOwn(mocks,id)?mocks[id]:native(id),module,module.exports,{env},send);return module.exports;};
  const helper=load('../lib/marketing-lead-notification.ts',{});
  const api=load('../app/api/leads/route.ts',{'next/server':{NextResponse:{json:(body,opts)=>({body,status:opts?.status??200})}},'firebase-admin/firestore':{FieldValue:{serverTimestamp:()=>0}},'@/lib/firebase-admin':{getLeadDb:()=>db},'@/lib/marketing-lead-notification':helper});
  const form={name:'Private Name',email:'private@example.test',company:'Private Company',message:'Private prospect message',intent:'software',locale:'es',consent:true};
  const post=(body=form,ip='192.0.2.10',origin='https://nixinx.com')=>api.POST({headers:new Headers({origin,host:'nixinx.com','x-real-ip':ip}),json:async()=>body});
- return {rows,mail,env,form,post,leads:()=>[...rows.entries()].filter(([k])=>k.startsWith('marketing_leads/')).map(([,v])=>v),enable:()=>{env.LEAD_NOTIFICATIONS_ENABLED='true';},status:v=>{sendStatus=v;},failAudit:()=>{failAudit=true;},failBudget:()=>{failBudget=true;}};
+ return {rows,mail,env,form,post,turnstileHostname:v=>{turnstileHostname=v;},leads:()=>[...rows.entries()].filter(([k])=>k.startsWith('marketing_leads/')).map(([,v])=>v),enable:()=>{env.LEAD_NOTIFICATIONS_ENABLED='true';},status:v=>{sendStatus=v;},failAudit:()=>{failAudit=true;},failBudget:()=>{failBudget=true;}};
 }
 test('public lead: disabled saves record without sending or reserving budget',async()=>{const h=harness();assert.equal((await h.post()).status,201);assert.equal(h.leads()[0].internalNotification.status,'NOT_CONFIGURED');assert.equal(h.mail.length,0);assert.equal([...h.rows.keys()].filter(k=>k.includes('notification-utc-day-')).length,0);});
 test('public lead: fixed recipient, reference only and audit after persistence',async()=>{const h=harness();h.enable();assert.equal((await h.post({...h.form,to:'attacker@example.test'})).status,201);assert.equal(h.leads()[0].internalNotification.status,'ACCEPTED');assert.equal(h.mail.length,1);assert.deepEqual(h.mail[0].body.to,['sales@nixinx.com']);assert.ok(h.mail[0].headers['Idempotency-Key'].startsWith('nixinx-lead/'));for(const value of [h.form.name,h.form.email,h.form.company,h.form.message,'attacker@example.test'])assert.ok(!JSON.stringify(h.mail[0].body).includes(value));});
@@ -65,4 +65,13 @@ test('MKT-05 never sends after failed internal transport and preserves submitted
  const h=harness(),form=enableAcknowledgement(h);h.status(500);
  assert.equal((await h.post(form)).status,201);assert.equal(h.mail.length,1);
  assert.equal(h.leads()[0].prospectAcknowledgement.status,'NOT_CONFIGURED');
+});
+
+test('MKT-05 requires canonical Turnstile hostname without disrupting existing lead capture',async()=>{
+ for(const hostname of [undefined,'other.example.test','nixinx.com.other.example.test']){
+  const h=harness(),form=enableAcknowledgement(h);h.turnstileHostname(hostname);
+  assert.equal((await h.post(form)).status,201);assert.equal(h.mail.length,1);
+  assert.equal(h.leads()[0].internalNotification.status,'ACCEPTED');
+  assert.equal(h.leads()[0].prospectAcknowledgement.status,'NOT_CONFIGURED');
+ }
 });
