@@ -40,6 +40,15 @@ export type QueueTransition={id:string;name:string;targetStatusId:string;targetS
 export async function readCommercialTransitions(config:Config,key:string,send:typeof fetch=fetch):Promise<QueueTransition[]>{
  validateConfig(config);
  if(typeof key!=='string'||key.length>64||!new RegExp('^'+config.projectKey+'-[1-9][0-9]*$').test(key))throw Error('JIRA_INVALID_ISSUE_KEY');
+ return readTransitionMetadata(config,key,send);
+}
+// Server-owned immutable ID from a verified binding, never a browser field.
+export async function readCommercialTransitionsById(config:Config,issueId:string,send:typeof fetch=fetch):Promise<QueueTransition[]>{
+ validateConfig(config);
+ if(typeof issueId!=='string'||! /^[1-9][0-9]{0,19}$/.test(issueId))throw Error('JIRA_INVALID_ISSUE_ID');
+ return readTransitionMetadata(config,issueId,send);
+}
+async function readTransitionMetadata(config:Config,key:string,send:typeof fetch):Promise<QueueTransition[]>{
  const response=await send(site+'/rest/api/3/issue/'+encodeURIComponent(key)+'/transitions?expand=transitions.fields',{method:'GET',headers:{Authorization:config.authorization,Accept:'application/json'},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)}).catch(()=>{throw Error('JIRA_UNAVAILABLE');});
  if(!response.ok)throw Error(response.status===429?'JIRA_RATE_LIMITED':response.status===401||response.status===403?'JIRA_ACCESS_DENIED':'JIRA_UNAVAILABLE');
  const raw=object(await response.json().catch(()=>{throw Error('JIRA_INVALID_RESPONSE');}));
@@ -71,4 +80,16 @@ export async function readCommercialTransitions(config:Config,key:string,send:ty
   }
   return {available:row.isAvailable!==false,item:{id:row.id,name:row.name,targetStatusId:target.id,targetState:queueState(config.projectKey,target.id),hasScreen:row.hasScreen,requiredFields,resolutionOptions}};
  }).filter(x=>x.available).map(x=>x.item);
+}
+
+// Read the exact, independently authorized case by immutable issue ID. Do not
+// return raw Jira names, descriptions, comments, source IDs, or customer data.
+export async function readCommercialCaseDetail(config:Config,binding:Readonly<{key:string;issueId:string;reference:string;category:string}>,send:typeof fetch=fetch){
+ validateConfig(config);
+ if(!binding||!/^DEV-[1-9][0-9]{0,19}$/.test(binding.key)||!/^[1-9][0-9]{0,19}$/.test(binding.issueId)||!/^NXCASE-V1-[a-f0-9]{64}$/.test(binding.reference)||!['lead','support','claim','cancellation'].includes(binding.category))throw Error('JIRA_INVALID_BINDING');
+ const response=await send(site+'/rest/api/3/issue/'+encodeURIComponent(binding.issueId)+'?fields=summary,status,updated,project,issuetype,customfield_10010',{method:'GET',headers:{Authorization:config.authorization,Accept:'application/json'},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)}).catch(()=>{throw Error('JIRA_UNAVAILABLE');});
+ if(!response.ok)throw Error('JIRA_UNAVAILABLE');
+ const row=object(await response.json().catch(()=>{throw Error('JIRA_INVALID_RESPONSE');})),fields=object(row.fields),project=object(fields.project),type=object(fields.issuetype),status=object(fields.status),request=object(object(fields.customfield_10010).requestType);
+ if(row.id!==binding.issueId||row.key!==binding.key||project.key!=='DEV'||project.id!=='10000'||type.id!=='10001'||String(request.id)!=='1'||String(request.serviceDeskId)!=='1'||String(request.issueTypeId)!=='10001'||fields.summary!=='NIXINX '+binding.category+' '+binding.reference||typeof status.id!=='string'||!/^\d{1,20}$/.test(status.id)||typeof fields.updated!=='string'||fields.updated.length>64||!Number.isFinite(Date.parse(fields.updated)))throw Error('JIRA_INVALID_RESPONSE');
+ return Object.freeze({key:binding.key,category:binding.category,state:queueState('DEV',status.id),updated:new Date(fields.updated).toISOString()});
 }
