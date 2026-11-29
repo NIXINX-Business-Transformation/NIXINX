@@ -22,3 +22,16 @@ test('rejects browser-origin requests, missing proof, compression, malformed and
  const f=fixture();for(const request of [makeRequest(QUEUE_ENDPOINT,{Origin:'https://nixinx.com'}),makeRequest(QUEUE_ENDPOINT,{Authorization:''}),makeRequest(QUEUE_ENDPOINT,{'Content-Encoding':'gzip'}),makeRequest(QUEUE_ENDPOINT,{},'{'),makeRequest(QUEUE_ENDPOINT,{},'x'.repeat(24577)),makeRequest(QUEUE_ENDPOINT,{'Content-Length':'1'})])assert.ok([400,403].includes((await f.handler(request)).status));
  assert.equal(f.reads(),0);
 });
+
+test('incomplete body has a receiver-owned deadline even when cancellation never settles',{timeout:10000},async()=>{
+ const f=fixture();let cancelled=0,verifications=0,reservations=0;
+ f.deps.verifyWorkloadProof=async()=>{verifications++;throw Error('must not verify');};
+ f.deps.verifyOperatorProof=async()=>{verifications++;throw Error('must not verify');};
+ f.deps.reserveOnce=async()=>{reservations++;return false;};
+ const stream=new ReadableStream({start(controller){controller.enqueue(new TextEncoder().encode('{'));},cancel(){cancelled++;return new Promise(()=>{});}});
+ const request=new Request(QUEUE_ENDPOINT,{method:'POST',headers:{Authorization:'Bearer fixture.workload','Content-Type':'application/json'},body:stream,duplex:'half'});
+ const start=performance.now();const response=await f.handler(request);
+ assert.equal(response.status,400);assert.deepEqual(await response.json(),{status:'INVALID_REQUEST'});
+ assert.ok(performance.now()-start<9500);assert.equal(cancelled,1);assert.equal(request.body.locked,false);
+ assert.equal(verifications,0);assert.equal(reservations,0);assert.equal(f.reads(),0);
+});
