@@ -111,3 +111,18 @@ test("support notification is opt-in, minimal, fixed-recipient and idempotent pe
  assert.deepEqual(await notifySupportRequest(id,"claim",config,async()=>{throw Error("transport");}),{status:"UNKNOWN"});
  assert.deepEqual(await notifySupportRequest(id,"claim",config,async()=>new Response("",{status:403})),{status:"FAILED"});
 });
+
+const {buildApplicationPriceBindings,reconcileContractedItems}=await import(url(compile("../lib/commercial-contracted-items.ts")));
+test("COM-LIFE-07 preserves explicit app-price pairing independent of selection order",()=>{
+ const selected=[{id:"supply",priceId:"price_z"},{id:"corporate",priceId:"price_a"}];
+ assert.deepEqual(buildApplicationPriceBindings(selected),[{applicationId:"corporate",priceId:"price_a"},{applicationId:"supply",priceId:"price_z"}]);
+ for(const invalid of [[],[...selected,{id:"corporate",priceId:"price_b"}],[...selected,{id:"initiatives",priceId:"price_a"}],[{id:"corporate",priceId:"wrong"}]])assert.throws(()=>buildApplicationPriceBindings(invalid),/ORDER_MISMATCH/);
+});
+test("COM-LIFE-07 item evidence is exact, complete and never inferred from legacy parallel arrays",()=>{
+ const id="a".repeat(64),order={status:"paid_test",billingMode:"subscription",currency:"cad",stripeCustomerId:"cus_fixture",stripeSubscriptionId:"sub_fixture",applicationIds:["corporate","supply"],priceIds:["price_z","price_a"],applicationPriceBindings:[{applicationId:"corporate",priceId:"price_a"},{applicationId:"supply",priceId:"price_z"}]};
+ const item=(id,price)=>({id,subscription:"sub_fixture",quantity:1,price:{id:price,livemode:false,currency:"cad",type:"recurring",recurring:{interval:"month",interval_count:1}}});
+ const sub={id:"sub_fixture",customer:"cus_fixture",livemode:false,metadata:{orderId:id},items:{has_more:false,data:[item("si_z","price_z"),item("si_a","price_a")]}};
+ assert.deepEqual(reconcileContractedItems(order,sub,id),[{applicationId:"corporate",priceId:"price_a",subscriptionItemId:"si_a"},{applicationId:"supply",priceId:"price_z",subscriptionItemId:"si_z"}]);
+ for(const invalid of [{...order,applicationPriceBindings:undefined},{...order,status:"paid_review_test"},{...order,priceIds:["price_z","price_z"]}])assert.equal(reconcileContractedItems(invalid,sub,id),null);
+ for(const mutate of [x=>x.customer="cus_other",x=>x.metadata.orderId="b".repeat(64),x=>x.items.has_more=true,x=>x.items.data[0].quantity=2,x=>x.items.data[0].price.id="price_other",x=>x.items.data[0].id="si_a",x=>x.items.data[0].subscription="sub_other",x=>x.items.data[0].price.livemode=true]){const bad=structuredClone(sub);mutate(bad);assert.equal(reconcileContractedItems(order,bad,id),null);}
+});

@@ -15,6 +15,7 @@ import {invoiceAdjustments} from '@/lib/commercial-invoice-adjustments';
 import { CONSENT_VERSION } from '@/lib/commercial-consents';
 import {notifySupportRequest} from '@/lib/commercial-support-notification';
 import {validNewOrganizationAcronym,normalizeOrganizationAcronym} from '@/lib/organization-acronym';
+import {buildApplicationPriceBindings} from '@/lib/commercial-contracted-items';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const cookie='__Host-nx-commercial', ttl=86400000;
@@ -370,6 +371,7 @@ export async function POST(req:NextRequest,{params}:Ctx){
   }
   if(body.termsAccepted!==true||body.termsVersion!==CONSENT_VERSION)return fail('TERMS_REQUIRED',409);
   if(!confirmedDeclaredTaxAddress(body.billingAddressConfirmed,body.confirmedTaxPolicy,taxPolicy)||body.confirmedFiscalLine2!==declaredFiscalLine2)return fail('BILLING_ADDRESS_CONFIRMATION_REQUIRED',409);
+  const applicationPriceBindings=buildApplicationPriceBindings(selected);
   const customer=await billingCustomer(db,u.uid,profile,stripe,true);
   await verifyKnownCheckoutAddress(db,u.uid,customer,taxPolicy,declaredFiscalLine2);
   const orderId=createHash('sha256').update('sandbox-v1:'+u.uid+':'+applicationIds.join(',')).digest('hex'),ref=db.collection('commercial_orders').doc(orderId);
@@ -377,7 +379,7 @@ export async function POST(req:NextRequest,{params}:Ctx){
    const previous=await tx.get(db.collection('commercial_orders').where('uid','==',u.uid).limit(501));
    if(previous.size>500||previous.docs.some(d=>['paid_test','pending_test','paid_review_test'].includes(d.get('status'))&&Array.isArray(d.get('applicationIds'))&&d.get('applicationIds').some((id:string)=>applicationIds.includes(id))))throw Error('APPLICATION_ALREADY_ORDERED');
    const customerSnapshot={name:profile.name,company:profile.company,acronym:profile.acronym,email:u.email};
-   const value={terms:{version:CONSENT_VERSION,locale,acceptedBy:u.uid,acceptedAt:FieldValue.serverTimestamp()},billingMode:'subscription',uid:u.uid,profile:customerSnapshot,billingLegalName,stripeCustomerId:customer,applicationIds,subtotal,taxPolicy,declaredFiscalLine2,currency:'cad',priceIds:selected.map(i=>i.priceId),status:'pending_test',createdAt:FieldValue.serverTimestamp()};tx.create(ref,value);return value;
+   const value={terms:{version:CONSENT_VERSION,locale,acceptedBy:u.uid,acceptedAt:FieldValue.serverTimestamp()},billingMode:'subscription',uid:u.uid,profile:customerSnapshot,billingLegalName,stripeCustomerId:customer,applicationIds,subtotal,taxPolicy,declaredFiscalLine2,currency:'cad',priceIds:selected.map(i=>i.priceId),applicationPriceBindings,status:'pending_test',createdAt:FieldValue.serverTimestamp()};tx.create(ref,value);return value;
   });
   if(order.status!=='pending_test')return fail('ORDER_ALREADY_PAID',409);
   if(!sameDeclaredTaxAddress(order.taxPolicy,taxPolicy)||(order.declaredFiscalLine2??'')!==declaredFiscalLine2)return fail('ORDER_REQUIRES_REVIEW',409);
