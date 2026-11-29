@@ -1,0 +1,74 @@
+// UX-03: private operator queue adapter; NOT mounted or authorized by this module.
+export type QueueState='OPEN'|'IN_PROGRESS'|'WAITING'|'ESCALATED'|'DONE'|'UNKNOWN';
+export type QueueItem={key:string;summary:string;state:QueueState;originalStatus:string;statusId:string;updated:string};
+export type QueuePage={items:QueueItem[];nextPageToken?:string};
+export type Config={enabled:boolean;projectKey:string;cloudId:string;authorization:string};
+const cloudId='550cce4c-1445-4d1a-bcdf-91128478241a';
+const site='https://api.atlassian.com/ex/jira/'+cloudId;
+function object(v:unknown):Record<string,unknown>{
+ if(!v||typeof v!=='object'||Array.isArray(v))throw Error('JIRA_INVALID_RESPONSE');
+ return v as Record<string,unknown>;
+}
+// IDs verified against DEV/Question on 2026-11-28. Never infer completion from a translated label.
+const devStates:Readonly<Record<string,QueueState>>=Object.freeze({'1':'OPEN','3':'IN_PROGRESS','10002':'WAITING','10001':'ESCALATED','10000':'DONE'});
+export function queueState(projectKey:string,statusId:string):QueueState{
+ return projectKey==='DEV'&&Object.prototype.hasOwnProperty.call(devStates,statusId)?devStates[statusId]:'UNKNOWN';
+}
+function validateConfig(config:Config):void{
+ if(!config.enabled||config.projectKey!=='DEV'||config.cloudId!==cloudId||!config.authorization||config.authorization.length>16384||/[\r\n]/.test(config.authorization)||! /^Bearer [A-Za-z0-9._~+\/=-]+$/.test(config.authorization))throw Error('JIRA_NOT_CONFIGURED');
+}
+export async function readCommercialQueue(config:Config,token?:string,send:typeof fetch=fetch):Promise<QueuePage>{
+ // Must be called only after a separate server-side commercial operator authorization check.
+ validateConfig(config);
+ if(token!==undefined&&(typeof token!=='string'||!token.length||token.length>4096||/[\r\n]/.test(token)))throw Error('JIRA_INVALID_CURSOR');
+ const response=await send(site+'/rest/api/3/search/jql',{method:'POST',headers:{Authorization:config.authorization,Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({jql:'project = '+config.projectKey+' ORDER BY updated DESC, key DESC',fields:['summary','status','updated','project'],maxResults:25,...(token?{nextPageToken:token}:{})}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)}).catch(()=>{throw Error('JIRA_UNAVAILABLE');});
+ if(!response.ok)throw Error(response.status===429?'JIRA_RATE_LIMITED':response.status===401||response.status===403?'JIRA_ACCESS_DENIED':'JIRA_UNAVAILABLE');
+ const raw=object(await response.json().catch(()=>{throw Error('JIRA_INVALID_RESPONSE');}));
+ if(!Array.isArray(raw.issues)||raw.issues.length>25||typeof raw.isLast!=='boolean')throw Error('JIRA_INVALID_RESPONSE');
+ const items=raw.issues.map(issue=>{
+  const row=object(issue),fields=object(row.fields),project=object(fields.project),status=object(fields.status);
+  if(project.key!==config.projectKey||typeof row.key!=='string'||!new RegExp('^'+config.projectKey+'-[1-9][0-9]*$').test(row.key)||typeof fields.summary!=='string'||fields.summary.length>255||typeof status.id!=='string'||!/^\d{1,20}$/.test(status.id)||typeof status.name!=='string'||status.name.length>128||typeof fields.updated!=='string'||!Number.isFinite(Date.parse(fields.updated)))throw Error('JIRA_INVALID_RESPONSE');
+  return {key:row.key,summary:fields.summary,state:queueState(config.projectKey,status.id),originalStatus:status.name,statusId:status.id,updated:fields.updated};
+ });
+ if(raw.isLast)return {items};
+ if(typeof raw.nextPageToken!=='string'||!raw.nextPageToken.length||raw.nextPageToken.length>4096||/[\r\n]/.test(raw.nextPageToken)||raw.nextPageToken===token)throw Error('JIRA_INVALID_RESPONSE');
+ return {items,nextPageToken:raw.nextPageToken};
+}
+
+// Read-only workflow metadata for an already authorized operator; no transition execution.
+export type QueueTransition={id:string;name:string;targetStatusId:string;targetState:QueueState;hasScreen:boolean;requiredFields:string[];resolutionOptions:{id:string;name:string}[]};
+export async function readCommercialTransitions(config:Config,key:string,send:typeof fetch=fetch):Promise<QueueTransition[]>{
+ validateConfig(config);
+ if(typeof key!=='string'||key.length>64||!new RegExp('^'+config.projectKey+'-[1-9][0-9]*$').test(key))throw Error('JIRA_INVALID_ISSUE_KEY');
+ const response=await send(site+'/rest/api/3/issue/'+encodeURIComponent(key)+'/transitions?expand=transitions.fields',{method:'GET',headers:{Authorization:config.authorization,Accept:'application/json'},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)}).catch(()=>{throw Error('JIRA_UNAVAILABLE');});
+ if(!response.ok)throw Error(response.status===429?'JIRA_RATE_LIMITED':response.status===401||response.status===403?'JIRA_ACCESS_DENIED':'JIRA_UNAVAILABLE');
+ const raw=object(await response.json().catch(()=>{throw Error('JIRA_INVALID_RESPONSE');}));
+ if(!Array.isArray(raw.transitions)||raw.transitions.length>100)throw Error('JIRA_INVALID_RESPONSE');
+ const seen=new Set<string>();
+ return raw.transitions.map(value=>{
+  const row=object(value),target=object(row.to);
+  if(typeof row.id!=='string'||!/^\d{1,20}$/.test(row.id)||seen.has(row.id)||typeof row.name!=='string'||!row.name.length||row.name.length>128||typeof target.id!=='string'||!/^\d{1,20}$/.test(target.id)||typeof row.hasScreen!=='boolean'||(row.isAvailable!==undefined&&typeof row.isAvailable!=='boolean'))throw Error('JIRA_INVALID_RESPONSE');
+  seen.add(row.id);
+  const fields=object(row.fields??{}),requiredFields:string[]=[];
+  if(Object.keys(fields).length>100)throw Error('JIRA_INVALID_RESPONSE');
+  for(const [id,value] of Object.entries(fields)){
+   const field=object(value);
+   if(!/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(id)||typeof field.required!=='boolean')throw Error('JIRA_INVALID_RESPONSE');
+   if(field.required)requiredFields.push(id);
+  }
+  // Never treat a screen with absent metadata as a screen-free transition.
+  if(row.hasScreen&&row.fields===undefined)throw Error('JIRA_INVALID_RESPONSE');
+  const resolutionOptions:{id:string;name:string}[]=[];
+  if(fields.resolution!==undefined){
+   const field=object(fields.resolution);
+   if(!Array.isArray(field.allowedValues)||field.allowedValues.length>100)throw Error('JIRA_INVALID_RESPONSE');
+   for(const value of field.allowedValues){
+    const opt=object(value);
+    if(typeof opt.id!=='string'||!/^\d{1,20}$/.test(opt.id)||typeof opt.name!=='string'||!opt.name.length||opt.name.length>128||resolutionOptions.some(x=>x.id===opt.id))throw Error('JIRA_INVALID_RESPONSE');
+    resolutionOptions.push({id:opt.id,name:opt.name});
+   }
+   if(field.required&&!resolutionOptions.length)throw Error('JIRA_INVALID_RESPONSE');
+  }
+  return {available:row.isAvailable!==false,item:{id:row.id,name:row.name,targetStatusId:target.id,targetState:queueState(config.projectKey,target.id),hasScreen:row.hasScreen,requiredFields,resolutionOptions}};
+ }).filter(x=>x.available).map(x=>x.item);
+}
