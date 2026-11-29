@@ -1,6 +1,7 @@
 // UX-03: unmounted Firestore adapter. No trigger, authorization or historical replay.
 import {randomUUID} from 'node:crypto';
-import {FieldValue,Timestamp,type Firestore} from 'firebase-admin/firestore';
+import {FieldValue,Timestamp,getFirestore} from 'firebase-admin/firestore';
+import type {App} from 'firebase-admin/app';
 import {describeCommercialCase,type Source,type Case,type CaseStore,type Result} from './commercial-case-intake';
 const keyPattern=/^DEV-[1-9][0-9]{0,19}$/;
 const idPattern=/^[1-9][0-9]{0,19}$/;
@@ -24,8 +25,9 @@ function binding(source:Source,value:unknown){
 }
 // Only an authorized, newly persisted event may invoke this adapter. Caller must
 // enforce project privacy, consent/purpose, identity and event admission before invocation.
-export function firestoreCommercialCaseStore(db:Firestore):CaseStore{
- if(db.projectId!=='nixinx-bt')throw Error('CASE_DATABASE_UNVERIFIED');
+export function firestoreCommercialCaseStore(app:App):CaseStore{
+ if(app.options.projectId!=='nixinx-bt')throw Error('CASE_DATABASE_UNVERIFIED');
+ const db=getFirestore(app);
  return {
   async reserve(source:Source,record:Case){
    const canonical=describeCommercialCase(source);
