@@ -2,8 +2,9 @@
 export type QueueState='OPEN'|'IN_PROGRESS'|'WAITING'|'ESCALATED'|'DONE'|'UNKNOWN';
 export type QueueItem={key:string;summary:string;state:QueueState;originalStatus:string;statusId:string;updated:string};
 export type QueuePage={items:QueueItem[];nextPageToken?:string};
-type Config={enabled:boolean;projectKey:string;authorization:string};
-const site='https://nixinx.atlassian.net';
+export type Config={enabled:boolean;projectKey:string;cloudId:string;authorization:string};
+const cloudId='550cce4c-1445-4d1a-bcdf-91128478241a';
+const site='https://api.atlassian.com/ex/jira/'+cloudId;
 function object(v:unknown):Record<string,unknown>{
  if(!v||typeof v!=='object'||Array.isArray(v))throw Error('JIRA_INVALID_RESPONSE');
  return v as Record<string,unknown>;
@@ -14,7 +15,7 @@ export function queueState(projectKey:string,statusId:string):QueueState{
  return projectKey==='DEV'&&Object.prototype.hasOwnProperty.call(devStates,statusId)?devStates[statusId]:'UNKNOWN';
 }
 function validateConfig(config:Config):void{
- if(!config.enabled||!/^[A-Z][A-Z0-9]{1,19}$/.test(config.projectKey)||!config.authorization||config.authorization.length>8192||/[\r\n]/.test(config.authorization)||! /^(Basic|Bearer) [^\s]+$/.test(config.authorization))throw Error('JIRA_NOT_CONFIGURED');
+ if(!config.enabled||config.projectKey!=='DEV'||config.cloudId!==cloudId||!config.authorization||config.authorization.length>16384||/[\r\n]/.test(config.authorization)||! /^Bearer [A-Za-z0-9._~+\/=-]+$/.test(config.authorization))throw Error('JIRA_NOT_CONFIGURED');
 }
 export async function readCommercialQueue(config:Config,token?:string,send:typeof fetch=fetch):Promise<QueuePage>{
  // Must be called only after a separate server-side commercial operator authorization check.
