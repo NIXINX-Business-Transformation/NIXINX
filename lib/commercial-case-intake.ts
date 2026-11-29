@@ -27,6 +27,20 @@ function validLink(v:unknown):v is Linked {
  const r=v as Record<string,unknown>;
  return typeof r.issueKey==='string'&&/^DEV-[1-9][0-9]{0,19}$/.test(r.issueKey)&&validId(r.issueId);
 }
+// Shared strict JSM identity predicate for creation and reconciliation.
+export function matchesCommercialRequestMetadata(value:unknown):boolean{
+ if(!value||typeof value!=='object'||Array.isArray(value))return false;
+ const record=value as Record<string,unknown>;
+ const valid=(v:unknown)=>v==='1'||v===1;
+ function agrees(flatKey:string,nestedKey:string):boolean{
+  const flat=record[flatKey],raw=record[nestedKey];
+  const nested=raw&&typeof raw==='object'&&!Array.isArray(raw)?(raw as Record<string,unknown>).id:undefined;
+  if(flat!==undefined&&!valid(flat))return false;
+  if(raw!==undefined&&!valid(nested))return false;
+  return valid(flat)||valid(nested);
+ }
+ return agrees('serviceDeskId','serviceDesk')&&agrees('requestTypeId','requestType');
+}
 export function describeCommercialCase(source:Source):Case{
  if(!source||typeof source.id!=='string')throw Error('INVALID_CASE_SOURCE');
  const valid=source.collection==='marketing_leads'?source.kind==='lead'&&/^[A-Za-z0-9]{20}$/.test(source.id):
@@ -57,9 +71,7 @@ export async function submitCommercialCase(config:Config,source:Source,store:Cas
   const response=await send(endpoint,{method:'POST',redirect:'error',cache:'no-store',signal:AbortSignal.timeout(8000),headers:{Authorization:config.authorization,Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({serviceDeskId:'1',requestTypeId:'1',requestFieldValues:{summary:record.summary,description:record.description}})});
   if(response.status===201){
    const r=await response.json();
-   if(validLink(r)&&
-      (r.serviceDeskId===undefined||String(r.serviceDeskId)==='1')&&
-      (r.requestTypeId===undefined||String(r.requestTypeId)==='1')){
+   if(validLink(r)&&matchesCommercialRequestMetadata(r)){
     result={status:'LINKED',issueKey:r.issueKey,issueId:r.issueId};
    }
   }

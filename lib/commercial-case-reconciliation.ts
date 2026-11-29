@@ -1,6 +1,6 @@
 // UX-03: unmounted, read-only reconciliation evidence. No link writes or retries.
 // Caller must authorize the operator and source before invoking this adapter.
-import {describeCommercialCase,type Source} from './commercial-case-intake';
+import {describeCommercialCase,matchesCommercialRequestMetadata,type Source} from './commercial-case-intake';
 import type {Config} from './commercial-request-queue';
 const cloud='550cce4c-1445-4d1a-bcdf-91128478241a';
 const base='https://api.atlassian.com/ex/jira/'+cloud;
@@ -29,16 +29,7 @@ export async function findCommercialCaseEvidence(config:Config,source:Source,sen
   if(!jsm.ok)return review();
   const actual=obj(await jsm.json());
   if(!actual||actual.issueKey!==row.key||String(actual.issueId)!==row.id)return review();
-  // Require positive evidence from at least one representation; reject disagreement,
-  // malformed nested metadata, or any conflicting supplied value.
-  function agrees(direct:string,nested:string):boolean{
-   const flat=actual![direct],raw=actual![nested],nestedValue=obj(raw)?.id;
-   const valid=(v:unknown)=>v==='1'||v===1;
-   if(flat!==undefined&&!valid(flat))return false;
-   if(raw!==undefined&&!valid(nestedValue))return false;
-   return valid(flat)||valid(nestedValue);
-  }
-  if(!agrees('serviceDeskId','serviceDesk')||!agrees('requestTypeId','requestType'))return review();
+  if(!matchesCommercialRequestMetadata(actual))return review();
   return {status:'CANDIDATE',issueKey:row.key,issueId:row.id,reference:expected.reference};
  }catch{return review();}
 }

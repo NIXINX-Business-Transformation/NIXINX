@@ -35,3 +35,17 @@ test('finalization failure after remote creation is held for reconciliation',asy
  assert.deepEqual(await submitCommercialCase(cfg,src,s,send),{status:'REVIEW'});
  assert.deepEqual(await submitCommercialCase(cfg,src,s,send),{status:'REVIEW'});assert.equal(calls,1);
 });
+
+test('201 requires positive, consistent desk and type metadata before persisting any link',async()=>{
+ const valid={issueKey:'DEV-12',issueId:'123'};
+ for(const metadata of [{serviceDeskId:'1',requestTypeId:1},{serviceDesk:{id:'1'},requestType:{id:1}},{serviceDeskId:1,requestTypeId:'1',serviceDesk:{id:'1'},requestType:{id:1}}]){
+  const s=store();
+  assert.deepEqual(await submitCommercialCase(cfg,src,s,async()=>new Response(JSON.stringify({...valid,...metadata}),{status:201})),{status:'LINKED',issueKey:'DEV-12',issueId:'123'});
+ }
+ for(const metadata of [{},{serviceDeskId:'1'},{requestTypeId:'1'},{serviceDeskId:'1',requestTypeId:'1',serviceDesk:{id:'2'}},{serviceDeskId:'1',requestTypeId:'1',requestType:{id:'2'}},{serviceDesk:{id:'2'},requestType:{id:'1'}},{serviceDesk:{id:'1'},requestType:{id:'2'}},{serviceDeskId:1,requestTypeId:1,requestType:null},{serviceDeskId:1,requestTypeId:1,serviceDesk:[]}]){
+  const s=store();let calls=0;
+  const send=async()=>{calls++;return new Response(JSON.stringify({...valid,...metadata}),{status:201});};
+  assert.deepEqual(await submitCommercialCase(cfg,src,s,send),{status:'REVIEW'});
+  assert.deepEqual(await submitCommercialCase(cfg,src,s,send),{status:'REVIEW'});assert.equal(calls,1);
+ }
+});
