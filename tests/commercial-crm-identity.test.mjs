@@ -31,12 +31,13 @@ test('independent Firebase revocation and live Google subject verification, name
  assert.equal(await f.create(f.opts).verifyOperatorProof('fixture.token'),null);
 });
 test('foreign project, revocation, disabled, provider mismatch and unverified email denied',async()=>{
- for(const variant of ['foreign','revoked','disabled','provider','email','link']){
+ for(const variant of ['foreign','revoked','disabled','provider','email','link','tenant']){
   const f=fixture(),s=f.create(f.opts);
   if(variant==='foreign')f.data.decoded.aud='nixinx-bt';
   if(variant==='revoked')f.data.decoded=new Error('auth/id-token-revoked');
   if(variant==='disabled')f.data.user.disabled=true;
   if(variant==='provider')f.data.decoded.firebase.sign_in_provider='password';
+  if(variant==='tenant')f.data.decoded.firebase.tenant='foreign-tenant';
   if(variant==='email')f.data.user.emailVerified=false;
   if(variant==='link')f.data.user.providerData[0].uid='9999';
   assert.equal(await s.verifyOperatorProof('fixture.token'),null);

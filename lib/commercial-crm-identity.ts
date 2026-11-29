@@ -37,7 +37,7 @@ export function createCommercialCrmVerifiers({enabled,credential,env=process.env
    if(!token(proof))return null;
    try{
     const a=crmAuth(),decoded=await a.verifyIdToken(proof,true);
-    if(decoded.aud!==PROJECT||decoded.iss!==ISSUER||typeof decoded.uid!=='string'||!decoded.uid.length||decoded.uid.length>128||decoded.sub!==decoded.uid||decoded.firebase?.sign_in_provider!=='google.com'||decoded.email_verified!==true)return null;
+    if(decoded.aud!==PROJECT||decoded.iss!==ISSUER||typeof decoded.uid!=='string'||!decoded.uid.length||decoded.uid.length>128||decoded.sub!==decoded.uid||decoded.firebase?.sign_in_provider!=='google.com'||decoded.firebase.tenant!==undefined||decoded.email_verified!==true)return null;
     const googleIds=decoded.firebase.identities?.['google.com'];
     if(!Array.isArray(googleIds)||googleIds.length!==1||typeof googleIds[0]!=='string'||!/^[0-9]{1,255}$/.test(googleIds[0]))return null;
     const user=await a.getUser(decoded.uid);
