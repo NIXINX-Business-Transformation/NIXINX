@@ -65,3 +65,12 @@ test('case response rejects leakage or mismatched case',async()=>{
   const r=await f.handler(f.request());assert.equal(r.status,503);assert.deepEqual(await r.json(),{status:'UNAVAILABLE'});
  }
 });
+
+ test('consultation category is wire-compatible, not a source authorization',async()=>{
+ const {projectCaseResponse}=await import('../lib/crm-protocol/commercial-case-response.mjs');
+ const record={key:'DEV-42',category:'consultation',state:'OPEN',updated:'2026-11-29T12:00:00Z'};
+ for(const operation of ['case.read','case.transitions.read']){
+ const result=projectCaseResponse({status:'OK',record,...(operation==='case.transitions.read'?{transitions:[]}:{})},{key:record.key,operation});
+ assert.equal(result.record.category,'consultation');
+ }
+ });
