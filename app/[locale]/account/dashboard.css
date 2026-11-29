@@ -105,5 +105,18 @@
 /* Minimal native Stripe document readback, within existing invoice panel. */
 .nx-dash .nx-invoice-adjustments{padding:0 0 12px;min-width:0}.nx-dash .nx-invoice-adjustments button{min-height:44px;max-width:100%;white-space:normal}.nx-dash .nx-invoice-adjustments .nx-record{flex-wrap:wrap;overflow-wrap:anywhere}.nx-dash .nx-invoice-adjustments .nx-link{min-height:44px;display:inline-flex;align-items:center;white-space:normal}
 
-/* FDV V2.1 client portal — commercial identity only */
-.nx-dash{--nx-side:#102522}.nx-hero{background:linear-gradient(125deg,#203d37,#102522 70%,#224b41)}
+/* FDV V2.1 — owner-approved Portal del Cliente option A (2026-11-29).
+   Color only: bridge .org steel and .com green; existing layout and semantic states unchanged. */
+.nx-dash{--nx-bg:#F4F7FA;--nx-text:#19364F;--nx-muted:#50677D;--nx-border:#C4D5E5;--nx-soft:#E2EAF2;--nx-control-border:#738DA9;--nx-accent:#B4DCD1;--nx-focus:#19364F}
+.nx-dash[data-theme=dark]{--nx-bg:#131F27;--nx-panel:#1C2C36;--nx-border:#405969;--nx-muted:#B4CADB;--nx-soft:#263A45;--nx-focus:#B4DCD1}
+@media(prefers-color-scheme:dark){.nx-dash[data-theme=system]{--nx-bg:#131F27;--nx-panel:#1C2C36;--nx-border:#405969;--nx-muted:#B4CADB;--nx-soft:#263A45;--nx-focus:#B4DCD1}}
+.nx-dash .nx-sidebar{background:linear-gradient(163deg,#19364F,#102522);border-color:#405969}
+.nx-dash .nx-workspace{background:#00000029;border-color:#B4DCD133}
+.nx-dash .nx-sidebar nav button:hover,.nx-dash .nx-sidebar nav .nx-active{background:#34566C;color:#F3F9F6}
+.nx-dash .nx-sidebar nav .nx-active{box-shadow:inset 2px 0 #B4DCD1}
+.nx-dash .nx-sidebar :focus-visible{outline-color:#B4DCD1}
+.nx-dash .nx-hero{background:#19364F;color:#F6FAF9}
+.nx-dash .nx-hero .nx-kicker{color:#B4DCD1}
+.nx-dash .nx-hero p,.nx-dash .nx-hero small{color:#DCE7F2}
+.nx-dash .nx-primary{background:#B4DCD1;color:#102522}
+.nx-dash .nx-primary:hover:not(:disabled){background:#A0D2C4}
