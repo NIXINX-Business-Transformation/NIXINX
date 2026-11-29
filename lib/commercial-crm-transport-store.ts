@@ -1,0 +1,56 @@
+// Unmounted UX-03 transport-only state, proposed collection not provisioned.
+import {createHash,randomBytes} from 'node:crypto';
+import type {App} from 'firebase-admin/app';
+import {getFirestore,Timestamp} from 'firebase-admin/firestore';
+const COLLECTION='commercial_crm_transport_state';
+const SUBJECT='111101632702108899366';
+const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const CURSOR=/^[A-Za-z0-9_-]{43}$/;
+type Identity=Readonly<{projectId:string;uid:string;issuer:string;subject:string}>;
+type Nonce={workloadSubject:string;requestId:string;expiresAt:number};
+type CursorInput={identity:Identity;cursor:string};
+type IssueInput={identity:Identity;upstreamToken:string};
+const digest=(parts:unknown[])=>createHash('sha256').update(JSON.stringify(parts),'utf8').digest('hex');
+const validTime=(v:unknown):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>0;
+const validUpstream=(v:unknown):v is string=>typeof v==='string'&&v.length>0&&v.length<=4096&&!/[\r\n\x00]/.test(v);
+function owner(i:Identity):string|null{
+ if(!i||i.projectId!=='nixinx-crm'||i.issuer!=='https://accounts.google.com'||typeof i.uid!=='string'||!i.uid.length||i.uid.length>128||typeof i.subject!=='string'||!/^[0-9]{1,255}$/.test(i.subject))return null;
+ return digest(['owner-v1',i.projectId,i.uid,i.issuer,i.subject]);
+}
+export function createCrmTransportStore({app,approved,clock=()=>Math.floor(Date.now()/1000)}:{app:App;approved:boolean;clock?:()=>number}){
+ if(approved!==true||app.options.projectId!=='nixinx-bt')throw Error('CRM_TRANSPORT_STORE_UNAPPROVED');
+ const collection=getFirestore(app).collection(COLLECTION);
+ const now=()=>{const v=clock();if(!validTime(v))throw Error('CRM_INVALID_CLOCK');return v;};
+ async function resolveCursor({identity,cursor}:CursorInput):Promise<string|null>{
+  const ownerHash=owner(identity);
+  if(!ownerHash||typeof cursor!=='string'||!CURSOR.test(cursor))return null;
+  const snap=await collection.doc('cursor-'+digest(['cursor-v1',cursor])).get();
+  const row=snap.data();
+  if(!snap.exists||!row||row.version!==1||row.kind!=='cursor'||row.ownerHash!==ownerHash||!(row.expiresAt instanceof Timestamp)||row.expiresAt.seconds<=now()||!validUpstream(row.upstreamToken))return null;
+  return row.upstreamToken;
+ }
+ return {
+  async reserveOnce({workloadSubject,requestId,expiresAt}:Nonce):Promise<boolean>{
+   const t=now();
+   if(workloadSubject!==SUBJECT||typeof requestId!=='string'||!UUID.test(requestId)||!validTime(expiresAt)||expiresAt<=t||expiresAt>t+72)return false;
+   const ref=collection.doc('nonce-'+digest(['nonce-v1',workloadSubject,requestId]));
+   return getFirestore(app).runTransaction(async tx=>{
+    const current=await tx.get(ref);
+    // Never overwrite an existing nonce, even if expired; TTL cleanup is separate.
+    if(current.exists||expiresAt<=now())return false;
+    tx.create(ref,{version:1,kind:'nonce',expiresAt:Timestamp.fromMillis(expiresAt*1000)});
+    return true;
+   });
+  },
+  async issueCursor({identity,upstreamToken}:IssueInput):Promise<string>{
+   const ownerHash=owner(identity);
+   if(!ownerHash||!validUpstream(upstreamToken))throw Error('CRM_INVALID_CURSOR');
+   const cursor=randomBytes(32).toString('base64url');
+   if(cursor===upstreamToken)throw Error('CRM_INVALID_CURSOR');
+   await collection.doc('cursor-'+digest(['cursor-v1',cursor])).create({version:1,kind:'cursor',ownerHash,upstreamToken,expiresAt:Timestamp.fromMillis((now()+300)*1000)});
+   return cursor;
+  },
+  resolveCursor,
+  async ownsCursor(input:CursorInput):Promise<boolean>{return (await resolveCursor(input))!==null;}
+ };
+}

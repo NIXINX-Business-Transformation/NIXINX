@@ -21,3 +21,4 @@ jobs:
       - run: node --test tests/commercial-case-intake.test.mjs tests/commercial-case-firestore.test.mjs tests/commercial-case-reconciliation.test.mjs
       - run: node --test tests/commercial-crm-queue-receiver.test.mjs
       - run: node --test tests/commercial-crm-binding-resolver.test.mjs
+      - run: node --test tests/commercial-crm-transport-store.test.mjs
