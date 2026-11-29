@@ -10,3 +10,7 @@ Same fixed POST and shared protocol across CRMDE and Comercial: separate exact e
 
 
 P2 CRM #2: shared wire category now includes consultation for compatibility with queue and UI. This does not authorize consultation: sourceFor/verifyCurrentSource remain fail-closed until consent evidence and explicit source policy. Synthetic projection tests added on both sides; existing denial fixture retained. No activation or new policy.
+
+
+## Explicit read capabilities — unmounted candidate, 2026-11-29
+Shared pure policy helpers distinguish existing baseline identity/role from candidate explicit `queue.read`, `case.read`, `case.transitions.read` capabilities. Source category allowlist is a separate necessary check, not authorization of a specific source. Consultation remains denied until consent evidence. Unknown, duplicate, absent grants, inactive or ambiguous identity and non-DEV case keys fail closed; no write capability. Candidate fields are in-memory test fixtures only; neither persisted schema nor actual grants approved. Existing queue baseline behavior is unchanged; new helpers not wired to routes or callbacks. Runtime needs explicit approved scope, current original binding/consent and case-specific source authorization, independent operator verification in both services, privacy, branch guard, WIF and durable storage gates. No registry duplication, actual enrollment, IAM, data, credentials or activation. CI fixtures both repos.
