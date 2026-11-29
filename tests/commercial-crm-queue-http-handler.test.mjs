@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createCrmQueueHttpHandler} from '../lib/commercial-crm-queue-http-handler.mjs';
+import {buildQueueRequest,QUEUE_ENDPOINT,WORKLOAD_SUBJECT} from '../lib/crm-protocol/commercial-queue-protocol.mjs';
+const identity={projectId:'nixinx-crm',uid:'fixture',issuer:'https://accounts.google.com',subject:'1234'};
+const req=buildQueueRequest({operatorProof:'fixture.operator'}),now=req.envelope.issuedAt;
+const row={key:'DEV-42',summary:'NIXINX support NXCASE-V1-'+'a'.repeat(64),statusId:'1',state:'OPEN',updated:'2026-11-29T12:00:00Z'};
+const makeRequest=(url=QUEUE_ENDPOINT,extra={},body=JSON.stringify(req.envelope))=>new Request(url,{method:'POST',headers:{Authorization:'Bearer fixture.workload','Content-Type':'application/json',...extra},body});
+function fixture(){
+ let reads=0;const seen=new Set();
+ const deps={verifyWorkloadProof:async({token,audience})=>{assert.equal(token,'fixture.workload');assert.equal(audience,req.audience);return {iss:'https://accounts.google.com',sub:WORKLOAD_SUBJECT,aud:audience,iat:now,exp:now+3600}},verifyOperatorProof:async()=>identity,loadCommercialOperators:async()=>[{...identity,active:true,role:'commercial-operator'}],reserveOnce:async({requestId})=>{if(seen.has(requestId))return false;seen.add(requestId);return true},ownsCursor:async()=>false,getJiraConfig:async()=>({fixture:true}),readQueue:async()=>{reads++;return {items:[row]}},resolveAuthorizedBinding:async()=>true,issueCursor:async()=> 'opaque'};
+ return {deps,reads:()=>reads,handler:createCrmQueueHttpHandler({enabled:true,privacyVerified:true,deps})};
+}
+test('authorized fixed POST passes existing receiver and no-store; replay denied',async()=>{
+ const f=fixture();const r=await f.handler(makeRequest());assert.equal(r.status,200);assert.match(r.headers.get('Cache-Control'),/no-store/);assert.deepEqual(await r.json(),{status:'OK',page:{items:[{...row,updated:'2026-11-29T12:00:00.000Z'}]}});assert.equal((await f.handler(makeRequest())).status,403);assert.equal(f.reads(),1);
+});
+test('disabled, privacy pending and wrong route never read Jira',async()=>{
+ const f=fixture();for(const args of [{enabled:false,privacyVerified:true},{enabled:true,privacyVerified:false}])assert.equal((await createCrmQueueHttpHandler({...args,deps:f.deps})(makeRequest())).status,503);
+ assert.equal((await f.handler(makeRequest(QUEUE_ENDPOINT+'?q=bad'))).status,404);assert.equal(f.reads(),0);
+});
+test('rejects browser-origin requests, missing proof, compression, malformed and oversized body',async()=>{
+ const f=fixture();for(const request of [makeRequest(QUEUE_ENDPOINT,{Origin:'https://nixinx.com'}),makeRequest(QUEUE_ENDPOINT,{Authorization:''}),makeRequest(QUEUE_ENDPOINT,{'Content-Encoding':'gzip'}),makeRequest(QUEUE_ENDPOINT,{},'{'),makeRequest(QUEUE_ENDPOINT,{},'x'.repeat(24577)),makeRequest(QUEUE_ENDPOINT,{'Content-Length':'1'})])assert.ok([400,403].includes((await f.handler(request)).status));
+ assert.equal(f.reads(),0);
+});
