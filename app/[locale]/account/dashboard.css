@@ -104,3 +104,6 @@
 
 /* Minimal native Stripe document readback, within existing invoice panel. */
 .nx-dash .nx-invoice-adjustments{padding:0 0 12px;min-width:0}.nx-dash .nx-invoice-adjustments button{min-height:44px;max-width:100%;white-space:normal}.nx-dash .nx-invoice-adjustments .nx-record{flex-wrap:wrap;overflow-wrap:anywhere}.nx-dash .nx-invoice-adjustments .nx-link{min-height:44px;display:inline-flex;align-items:center;white-space:normal}
+
+/* FDV V2.1 client portal — commercial identity only */
+.nx-dash{--nx-side:#102522}.nx-hero{background:linear-gradient(125deg,#203d37,#102522 70%,#224b41)}
