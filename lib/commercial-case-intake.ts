@@ -6,7 +6,7 @@ export type Source =
  | {collection:'marketing_assessment_notifications';id:string;kind:'consultation'}
  | {collection:'commercial_support_requests';id:string;kind:'support'|'claim'|'cancellation'};
 export type Case = {reference:string;category:Source['kind'];summary:string;description:string};
-type Linked = {issueKey:string;issueId:string};
+type Linked = {issueKey:string;issueId:string;serviceDeskId?:unknown;requestTypeId?:unknown};
 type Reservation =
  | {status:'RESERVED';attempt:string}
  | {status:'LINKED';issueKey:string;issueId:string}
