@@ -4,7 +4,8 @@ import type {Config} from './commercial-request-queue';
 // UX-03 server-side OAuth client. No route, UI, job or live write is mounted here.
 const CLOUD_ID='550cce4c-1445-4d1a-bcdf-91128478241a';
 const TOKEN_URL='https://auth.atlassian.com/oauth/token';
-const SCOPES=['read:jira-work','write:jira-work','read:servicedesk-request','write:servicedesk-request'];
+// Classic read, granular writes only. Never accept write:jira-work or delete scopes.
+const SCOPES=["read:jira-work","write:issue:jira","write:issue.property:jira","read:request:jira-service-management","write:request:jira-service-management","read:user:jira"];
 type Env=Record<string,string|undefined>;
 type Cached={authorization:string;expiresAt:number};
 function credential(value:string|undefined):value is string{
