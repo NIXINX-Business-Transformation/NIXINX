@@ -16,13 +16,14 @@ const identity={projectId:'nixinx-crm',uid:'fixture',issuer:'https://accounts.go
 const input={identity,key,reference,category:'support'};
 const original={createdAt:Timestamp.now(),uid:'customer-fixture',kind:'support',status:'OPEN',jiraCase:{schemaVersion:1,status:'LINKED',category:'support',reference,issueKey:key,issueId:'123',attempt:'12345678-1234-4123-8123-123456789abc'}};
 function fixture(records=[{collection:source.collection,id:source.id,data:original}],opts={}){
- let reads=0,proofs=0,auths=0;
+ let reads=0,proofs=0,auths=0,details=0,transitions=0;
  const snap=r=>({id:r.id,exists:true,data:()=>r.data,ref:{get:async()=>({exists:!!r.data,data:()=>r.data})}});
  const db={collection:collection=>({where:(field,op,value)=>({limit:n=>({get:async()=>{reads++;assert.equal(op,'==');assert.equal(n,2);return {docs:records.filter(r=>r.collection===collection&&r.data?.jiraCase?.[field.split('.')[1]]===value).slice(0,n).map(snap)}}})})})};
- const {createCommercialBindingResolver,createCommercialCaseBindingResolver}=load('commercial-crm-binding-resolver.ts',{'./commercial-case-intake':intake,'firebase-admin/firestore':{...require('firebase-admin/firestore'),getFirestore:()=>db},'./commercial-case-reconciliation':{findCommercialCaseEvidence:async(config,s)=>{proofs++;assert.deepEqual(s,source);return opts.evidence??{status:'CANDIDATE',issueKey:key,issueId:'123',reference}}}});
+ const {createCommercialBindingResolver,createCommercialCaseBindingResolver,createCommercialCaseReader}=load('commercial-crm-binding-resolver.ts',{'./commercial-case-intake':intake,'./commercial-request-queue':{readCommercialCaseDetail:async(config,b)=>{details++;assert.equal(b.issueId,'123');return {key,category:'support',state:opts.changed&&details>1?'DONE':'OPEN',updated:'2026-11-29T12:00:00.000Z'}},readCommercialTransitionsById:async(config,id)=>{transitions++;assert.equal(id,'123');return [{id:'21',name:'private',targetState:'DONE',hasScreen:true,requiredFields:['resolution'],resolutionOptions:[{id:'1',name:'private'}]}]}},'firebase-admin/firestore':{...require('firebase-admin/firestore'),getFirestore:()=>db},'./commercial-case-reconciliation':{findCommercialCaseEvidence:async(config,s)=>{proofs++;assert.deepEqual(s,source);return opts.evidence??{status:'CANDIDATE',issueKey:key,issueId:'123',reference}}}});
  const resolve=createCommercialBindingResolver({app:{options:{projectId:'nixinx-bt'}},authorizeSource:async(i,s,d)=>{auths++;assert.deepEqual(i,identity);return opts.authorized??true},getJiraConfig:async()=>({fixture:true})});
  const resolveCase=createCommercialCaseBindingResolver({app:{options:{projectId:'nixinx-bt'}},authorizeCaseRead:async(i,s,d)=>{auths++;assert.deepEqual(i,identity);return opts.caseAuthorized===true},getJiraConfig:async()=>({fixture:true})});
- return {resolve,resolveCase,reads:()=>reads,proofs:()=>proofs,auths:()=>auths};
+ const readCase=createCommercialCaseReader({app:{options:{projectId:'nixinx-bt'}},enabled:opts.enabled??true,privacyVerified:opts.privacy??true,authorizeCaseRead:async()=>opts.caseAuthorized===true,authorizeTransitionRead:async()=>opts.transitionAuthorized===true,getJiraConfig:async()=>({fixture:true})});
+ return {resolve,resolveCase,readCase,reads:()=>reads,proofs:()=>proofs,auths:()=>auths,details:()=>details,transitions:()=>transitions};
 }
 test('existing original only, exact source/ref/key/id and bounded reads, no data returned',async()=>{
  const f=fixture();assert.equal(await f.resolve(input),true);assert.equal(f.reads(),6);assert.equal(f.proofs(),1);assert.equal(f.auths(),1);
@@ -59,4 +60,27 @@ test('case key ambiguous, consultation, bad key and mismatched immutable ID deni
  const f=fixture(undefined,{caseAuthorized:true,evidence:{status:'CANDIDATE',issueKey:key,issueId:'999',reference}});
  assert.equal(await f.resolveCase({identity,key:'OTHER-42'}),null);assert.equal(f.reads(),0);
  assert.equal(await f.resolveCase({identity,key}),null);
+});
+
+test('case composition reads independently authorized detail; does not authorize transition metadata',async()=>{
+ const f=fixture(undefined,{caseAuthorized:true});
+ assert.equal((await f.readCase({identity,key,operation:'case.read'})).status,'OK');
+ assert.equal((await f.readCase({identity,key,operation:'case.transitions.read'})).status,'DENIED');
+ assert.equal(f.details(),1);assert.equal(f.transitions(),0);
+});
+test('transition metadata independently authorized, minimal, and unavailable if detail changes',async()=>{
+ const f=fixture(undefined,{transitionAuthorized:true});
+ const r=await f.readCase({identity,key,operation:'case.transitions.read'});
+ assert.equal(r.status,'OK');assert.deepEqual(r.transitions,[{id:'21',targetState:'DONE',requiresInput:true}]);
+ assert.equal(f.details(),2);assert.equal(f.transitions(),1);assert.ok(!JSON.stringify(r).includes('private'));
+ const changed=fixture(undefined,{transitionAuthorized:true,changed:true});
+ assert.equal((await changed.readCase({identity,key,operation:'case.transitions.read'})).status,'UNAVAILABLE');
+});
+test('disabled, privacy pending, or write operation never reads source or Jira',async()=>{
+ for(const opts of [{enabled:false},{privacy:false},{}]){
+  const f=fixture(undefined,{...opts,caseAuthorized:true,transitionAuthorized:true});
+  const operation=opts.enabled===false||opts.privacy===false?'case.read':'case.transition.execute';
+  assert.notEqual((await f.readCase({identity,key,operation})).status,'OK');
+  assert.equal(f.reads(),0);assert.equal(f.proofs(),0);assert.equal(f.details(),0);assert.equal(f.transitions(),0);
+ }
 });
