@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCrmQueueHttpHandler} from '../lib/commercial-crm-queue-http-handler.mjs';
-import {buildQueueRequest,QUEUE_ENDPOINT,WORKLOAD_SUBJECT} from '../lib/crm-protocol/commercial-queue-protocol.mjs';
+import {buildQueueRequest,buildCaseRequest,QUEUE_ENDPOINT,WORKLOAD_SUBJECT} from '../lib/crm-protocol/commercial-queue-protocol.mjs';
 const identity={projectId:'nixinx-crm',uid:'fixture',issuer:'https://accounts.google.com',subject:'1234'};
 const req=buildQueueRequest({operatorProof:'fixture.operator'}),now=req.envelope.issuedAt;
 const row={key:'DEV-42',summary:'NIXINX support NXCASE-V1-'+'a'.repeat(64),statusId:'1',state:'OPEN',updated:'2026-11-29T12:00:00Z'};
@@ -34,4 +34,34 @@ test('incomplete body has a receiver-owned deadline even when cancellation never
  assert.equal(response.status,400);assert.deepEqual(await response.json(),{status:'INVALID_REQUEST'});
  assert.ok(performance.now()-start<9500);assert.equal(cancelled,1);assert.equal(request.body.locked,false);
  assert.equal(verifications,0);assert.equal(reservations,0);assert.equal(f.reads(),0);
+});
+
+const detail={key:'DEV-42',category:'support',state:'OPEN',updated:'2026-11-29T12:00:00Z'};
+function caseFixture(operation='case.read'){
+ const f=fixture(),q=buildCaseRequest({operatorProof:'fixture.operator',key:detail.key,operation});
+ let reads=0;
+ f.deps.verifyWorkloadProof=async()=>({iss:'https://accounts.google.com',sub:WORKLOAD_SUBJECT,aud:q.audience,iat:q.envelope.issuedAt,exp:q.envelope.issuedAt+3600});
+ f.deps.authorizeCaseOperation=async args=>args.operation===operation&&args.key===detail.key&&args.identity.uid===identity.uid;
+ f.deps.readCase=async args=>{reads++;assert.deepEqual(args,{identity,key:detail.key,operation});return {status:'OK',record:detail,...(operation==='case.transitions.read'?{transitions:[{id:'21',targetState:'DONE',requiresInput:true}]}:{})}};
+ return {...f,q,caseReads:()=>reads,request:(e=q.envelope)=>makeRequest(QUEUE_ENDPOINT,{},JSON.stringify(e))};
+}
+test('case transport independently authorizes exact operation and key, and rejects replay',async()=>{
+ for(const op of ['case.read','case.transitions.read']){
+  const f=caseFixture(op),r=await f.handler(f.request());assert.equal(r.status,200);
+  const result=await r.json();assert.equal(result.record.key,detail.key);assert.equal(result.record.updated,'2026-11-29T12:00:00.000Z');
+  assert.equal('transitions' in result,op==='case.transitions.read');
+  assert.equal((await f.handler(f.request())).status,403);assert.equal(f.caseReads(),1);assert.equal(f.reads(),0);
+ }
+});
+test('case transport denies changed key/operation, write, extra source fields and missing operation grant',async()=>{
+ const f=caseFixture();
+ for(const e of [{...f.q.envelope,key:'DEV-43'},{...f.q.envelope,operation:'case.transitions.read'},{...f.q.envelope,operation:'case.transition.execute'},{...f.q.envelope,issueId:'123'}])assert.equal((await f.handler(f.request(e))).status,403);
+ f.deps.authorizeCaseOperation=async()=>false;
+ assert.equal((await f.handler(f.request())).status,403);assert.equal(f.caseReads(),0);assert.equal(f.reads(),0);
+});
+test('case response rejects leakage or mismatched case',async()=>{
+ for(const record of [{...detail,key:'DEV-43'},{...detail,description:'private'}]){
+  const f=caseFixture();f.deps.readCase=async()=>({status:'OK',record});
+  const r=await f.handler(f.request());assert.equal(r.status,503);assert.deepEqual(await r.json(),{status:'UNAVAILABLE'});
+ }
 });
