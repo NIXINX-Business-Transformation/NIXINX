@@ -22,3 +22,4 @@ jobs:
       - run: node --test tests/commercial-crm-queue-receiver.test.mjs
       - run: node --test tests/commercial-crm-binding-resolver.test.mjs
       - run: node --test tests/commercial-crm-transport-store.test.mjs
+      - run: node --test tests/commercial-crm-identity.test.mjs
