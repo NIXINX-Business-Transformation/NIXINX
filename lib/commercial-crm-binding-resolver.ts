@@ -9,6 +9,7 @@ import type {Config} from './commercial-request-queue';
 type Identity=Readonly<{projectId:string;uid:string;issuer:string;subject:string}>;
 type Category=Source['kind'];
 type Input={identity:Identity;key:string;reference:string;category:Category};
+type Binding=Readonly<{key:string;issueId:string;reference:string;category:Category}>;
 type Options={
  app:App;
  // Explicit per-source authorization, evaluated against current original data.
@@ -33,31 +34,54 @@ function verifyCurrentSource(source:Source,data:FirebaseFirestore.DocumentData):
  return data.kind===source.kind&&typeof data.uid==='string'&&data.uid.length>0;
 }
 
-export function createCommercialBindingResolver({app,authorizeSource,getJiraConfig}:Options){
+function createResolver({app,authorizeSource,getJiraConfig}:Options){
  if(app.options.projectId!=='nixinx-bt'||typeof authorizeSource!=='function'||typeof getJiraConfig!=='function')throw Error('BINDING_RESOLVER_UNCONFIGURED');
  const db=getFirestore(app);
- return async ({identity,key,reference,category}:Input):Promise<boolean>=>{
-  if(!identity||identity.projectId!=='nixinx-crm'||identity.issuer!=='https://accounts.google.com'||typeof identity.uid!=='string'||!identity.uid.length||identity.uid.length>128||typeof identity.subject!=='string'||!/^[0-9]{1,255}$/.test(identity.subject)||typeof key!=='string'||!keyPattern.test(key)||typeof reference!=='string'||!referencePattern.test(reference)||!['lead','support','claim','cancellation'].includes(category))return false;
+ return async ({identity,key,reference,category}:Omit<Input,'reference'|'category'>&Partial<Pick<Input,'reference'|'category'>>,keyOnly:boolean):Promise<Binding|null>=>{
+  if(!identity||identity.projectId!=='nixinx-crm'||identity.issuer!=='https://accounts.google.com'||typeof identity.uid!=='string'||!identity.uid.length||identity.uid.length>128||typeof identity.subject!=='string'||!/^[0-9]{1,255}$/.test(identity.subject)||typeof key!=='string'||!keyPattern.test(key)||(!keyOnly&&(typeof reference!=='string'||!referencePattern.test(reference)||!category||!['lead','support','claim','cancellation'].includes(category))))return null;
   // Check every existing source collection for duplicate reference or issue-key
   // bindings, including consultation; never trust a category-supplied collection.
   // Bound each equality query to two results; ambiguity is denial, not first match.
   const collections=['marketing_leads','commercial_support_requests','marketing_assessment_notifications'] as const;
-  const matches=await Promise.all(collections.flatMap(collection=>['jiraCase.reference','jiraCase.issueKey'].map(field=>db.collection(collection).where(field,'==',field==='jiraCase.reference'?reference:key).limit(2).get().then(s=>({collection,field,docs:s.docs})))));
-  const refs=matches.filter(x=>x.field==='jiraCase.reference').flatMap(x=>x.docs.map(doc=>({collection:x.collection,doc})));
-  const keys=matches.filter(x=>x.field==='jiraCase.issueKey').flatMap(x=>x.docs.map(doc=>({collection:x.collection,doc})));
-  if(refs.length!==1||keys.length!==1||refs[0].collection!==keys[0].collection||refs[0].doc.id!==keys[0].doc.id)return false;
-  const {collection,doc}=refs[0];
+  const lookup=async(field:string,value:string)=> (await Promise.all(collections.map(collection=>db.collection(collection).where(field,'==',value).limit(2).get().then(s=>s.docs.map(doc=>({collection,doc})))))).flat();
+  // For a detail request the caller supplies only a key; derive category and
+  // reference from the original source rather than trusting client input.
+  const [keys,initialRefs]=await Promise.all([lookup('jiraCase.issueKey',key),keyOnly?Promise.resolve(null):lookup('jiraCase.reference',reference!)]);
+  if(keys.length!==1)return null;
+  const {collection,doc}=keys[0];
+  if(keyOnly){
+   const data=doc.data();
+   category=collection==='marketing_leads'?'lead':collection==='commercial_support_requests'?data.kind:undefined;
+   if(!category)return null;
+   const candidate=sourceFor(collection,doc.id,category);
+   if(!candidate)return null;
+   try{reference=describeCommercialCase(candidate).reference;}catch{return null;}
+  }
+  if(!category||typeof reference!=='string'||!referencePattern.test(reference))return null;
+  const refs=initialRefs??await lookup('jiraCase.reference',reference);
+  if(refs.length!==1||refs[0].collection!==collection||refs[0].doc.id!==doc.id)return null;
   const source=sourceFor(collection,doc.id,category);
-  if(!source)return false;
-  try{if(describeCommercialCase(source).reference!==reference)return false;}catch{return false;}
+  if(!source)return null;
+  try{if(describeCommercialCase(source).reference!==reference)return null;}catch{return null;}
   // Re-read exact original after candidate lookup; do not return any data.
   const current=await doc.ref.get();
   const data=current.data(),b=data?.jiraCase;
-  if(!current.exists||!data||!verifyCurrentSource(source,data)||!object(b)||b.schemaVersion!==1||b.status!=='LINKED'||b.reference!==reference||b.category!==category||b.issueKey!==key||typeof b.issueId!=='string'||!issueIdPattern.test(b.issueId)||typeof b.attempt!=='string'||!attemptPattern.test(b.attempt))return false;
-  if(await authorizeSource(identity,source,data)!==true)return false;
+  if(!current.exists||!data||!verifyCurrentSource(source,data)||!object(b)||b.schemaVersion!==1||b.status!=='LINKED'||b.reference!==reference||b.category!==category||b.issueKey!==key||typeof b.issueId!=='string'||!issueIdPattern.test(b.issueId)||typeof b.attempt!=='string'||!attemptPattern.test(b.attempt))return null;
+  if(await authorizeSource(identity,source,data)!==true)return null;
   // Reuse existing read-only Jira reconciliation, including immutable issue ID,
   // project/desk/type evidence. No new Jira query implementation.
   const evidence=await findCommercialCaseEvidence(await getJiraConfig(),source);
-  return evidence.status==='CANDIDATE'&&evidence.issueKey===key&&evidence.issueId===b.issueId&&evidence.reference===reference;
+  return evidence.status==='CANDIDATE'&&evidence.issueKey===key&&evidence.issueId===b.issueId&&evidence.reference===reference?Object.freeze({key,issueId:b.issueId,reference,category}):null;
  };
+}
+
+// Existing queue API remains unchanged.
+export function createCommercialBindingResolver(options:Options){
+ const resolve=createResolver(options);
+ return async (input:Input):Promise<boolean>=> (await resolve(input,false))!==null;
+}
+// Separate operation-specific source policy, not a queue.read grant.
+export function createCommercialCaseBindingResolver(options:Omit<Options,'authorizeSource'>&{authorizeCaseRead:Options['authorizeSource']}){
+ const resolve=createResolver({...options,authorizeSource:options.authorizeCaseRead});
+ return async (input:Pick<Input,'identity'|'key'>):Promise<Binding|null>=>resolve({identity:input.identity,key:input.key},true);
 }
