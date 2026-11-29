@@ -4,7 +4,7 @@ import type {App} from 'firebase-admin/app';
 import {getFirestore,Timestamp} from 'firebase-admin/firestore';
 import {describeCommercialCase,type Source} from './commercial-case-intake';
 import {findCommercialCaseEvidence} from './commercial-case-reconciliation';
-import type {Config} from './commercial-request-queue';
+import {readCommercialCaseDetail,readCommercialTransitionsById,type Config} from './commercial-request-queue';
 
 type Identity=Readonly<{projectId:string;uid:string;issuer:string;subject:string}>;
 type Category=Source['kind'];
@@ -84,4 +84,30 @@ export function createCommercialBindingResolver(options:Options){
 export function createCommercialCaseBindingResolver(options:Omit<Options,'authorizeSource'>&{authorizeCaseRead:Options['authorizeSource']}){
  const resolve=createResolver({...options,authorizeSource:options.authorizeCaseRead});
  return async (input:Pick<Input,'identity'|'key'>):Promise<Binding|null>=>resolve({identity:input.identity,key:input.key},true);
+}
+
+// Unmounted composition: identity must come from an independently verified,
+// operation-bound request. A caller's asserted identity is not authentication.
+// No transition execution, no credentials, no endpoint or automatic activation.
+export function createCommercialCaseReader(options:Omit<Options,'authorizeSource'>&{enabled:boolean;privacyVerified:boolean;authorizeCaseRead:Options['authorizeSource'];authorizeTransitionRead:Options['authorizeSource']}){
+ const detail=createCommercialCaseBindingResolver(options);
+ const transition=createCommercialCaseBindingResolver({...options,authorizeCaseRead:options.authorizeTransitionRead});
+ return async (input:Pick<Input,'identity'|'key'>&{operation:'case.read'|'case.transitions.read'})=>{
+  if(options.enabled!==true||options.privacyVerified!==true)return {status:'UNAVAILABLE'} as const;
+  if(!input||!['case.read','case.transitions.read'].includes(input.operation))return {status:'DENIED'} as const;
+  try{
+   const binding=await (input.operation==='case.read'?detail:transition)(input);
+   if(!binding)return {status:'DENIED'} as const;
+   const config=await options.getJiraConfig();
+   const record=await readCommercialCaseDetail(config,binding);
+   if(input.operation==='case.read')return {status:'OK',record} as const;
+   const rows=await readCommercialTransitionsById(config,binding.issueId);
+   const current=await readCommercialCaseDetail(config,binding);
+   if(current.state!==record.state||current.updated!==record.updated)return {status:'UNAVAILABLE'} as const;
+   // Metadata only, not an executable action. Do not expose arbitrary Jira
+   // labels, custom field names or resolution names. Screened/required-field
+   // transitions are explicitly marked for later workflow-specific handling.
+   return {status:'OK',record,transitions:rows.map(row=>({id:row.id,targetState:row.targetState,requiresInput:row.hasScreen||row.requiredFields.length>0}))} as const;
+  }catch{return {status:'UNAVAILABLE'} as const;}
+ };
 }
