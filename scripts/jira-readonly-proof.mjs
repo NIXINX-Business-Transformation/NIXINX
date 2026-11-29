@@ -28,9 +28,12 @@ export async function probe(env,send=fetch){
   if(received.size!==scopes.length||scopes.some(s=>!received.has(s)))return outcome(stage,'MISMATCH');
   const headers={Authorization:'Bearer '+r.access_token,Accept:'application/json'};
   stage='DEV1';
-  const issue=await request(gateway+'/rest/api/3/issue/DEV-1?fields=status,project',{method:'GET',headers});
+  const issue=await request(gateway+'/rest/api/3/issue/DEV-1?fields=status,project,issuetype,customfield_10010',{method:'GET',headers});
   if(issue.failure)return issue.failure;
-  if(issue.data?.key!=='DEV-1'||issue.data?.fields?.project?.key!=='DEV'||issue.data?.fields?.status?.id!=='10000')return outcome(stage,'INVALID_RESPONSE');
+  if(issue.data?.key!=='DEV-1'||String(issue.data?.id)!=='10002'||issue.data?.fields?.project?.key!=='DEV'||String(issue.data?.fields?.project?.id)!=='10000'||issue.data?.fields?.status?.id!=='10000'||String(issue.data?.fields?.issuetype?.id)!=='10001')return outcome(stage,'INVALID_RESPONSE');
+  stage='REQUEST_TYPE';
+  const type=issue.data?.fields?.customfield_10010?.requestType;
+  if(String(type?.id)!=='1'||String(type?.serviceDeskId)!=='1'||String(type?.issueTypeId)!=='10001')return outcome(stage,'MISMATCH');
   stage='TRANSITIONS';
   const transitions=await request(gateway+'/rest/api/3/issue/DEV-1/transitions?expand=transitions.fields',{method:'GET',headers});
   if(transitions.failure)return transitions.failure;
@@ -38,7 +41,13 @@ export async function probe(env,send=fetch){
   stage='JSM_READ';
   const jsm=await request(gateway+'/rest/servicedeskapi/request/DEV-1',{method:'GET',headers});
   if(jsm.failure)return jsm.failure;
-  if(jsm.data?.issueKey!=='DEV-1'||String(jsm.data?.serviceDeskId)!=='1'||String(jsm.data?.requestTypeId)!=='1')return outcome(stage,'INVALID_RESPONSE');
+  if(jsm.data?.issueKey!=='DEV-1')return outcome(stage,'ISSUE_KEY_MISMATCH');
+  if(String(jsm.data?.issueId)!=='10002')return outcome(stage,'ISSUE_ID_MISMATCH');
+  // The same-token Jira custom field above is authoritative for binding when JSM omits metadata.
+  const desk=jsm.data.serviceDeskId??jsm.data.serviceDesk?.id;
+  const requestType=jsm.data.requestTypeId??jsm.data.requestType?.id;
+  if(desk!==undefined&&desk!==null&&String(desk)!=='1')return outcome(stage,'DESK_MISMATCH');
+  if(requestType!==undefined&&requestType!==null&&String(requestType)!=='1')return outcome(stage,'TYPE_MISMATCH');
   return outcome('COMPLETE','PASS');
  }catch{return outcome(stage,'FAILED');}
 }
