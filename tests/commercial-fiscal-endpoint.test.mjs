@@ -134,8 +134,21 @@ test('signed webhook: mismatch holds payment without outbox, replay never releas
 test('signed webhook: matched payment preserves outbox v1 and exact replay is write-free',async()=>{
  const h=harness();
  const result=await h.webhook();assert.equal(result.status,200);assert.equal(h.get('commercial_orders/'+orderId).status,'paid_test');
+ const paid=h.get('commercial_orders/'+orderId);assert.equal(paid.stripeSubscriptionId,'sub_fixture');assert.equal(paid.stripeInvoiceId,'in_fixture');assert.equal(paid.stripePaymentIntentId,'pi_fixture');
  const out=h.get('commercial_provisioning_outbox/'+orderId);assert.equal(out.schemaVersion,1);assert.equal(out.status,'PENDING_PROVISIONER');assert.equal(out.requestId,orderId);assert.deepEqual(out.applicationIds,['corporate']);assert.equal(out.payment.amount,57);assert.equal(h.writes.length,2);
  const replay=await h.webhook();assert.equal(replay.status,200);assert.equal(h.writes.length,2);
+});
+
+test('signed webhook: subscription or initial invoice identity mismatch does not certify payment or create outbox',async()=>{
+ for(const mutate of [
+  h=>{h.stripeFixtures['subscriptions/sub_fixture'].id='sub_other';h.stripeFixtures['invoices?subscription=sub_other&limit=100']={object:'list',has_more:false,data:[{...h.stripeFixtures['invoices?subscription=sub_fixture&limit=100'].data[0],subscription:'sub_other'}]};},
+  h=>{delete h.stripeFixtures['invoices?subscription=sub_fixture&limit=100'].data[0].id;},
+  h=>{h.stripeFixtures['invoices?subscription=sub_fixture&limit=100'].data[0].payment_intent='';}
+ ]){
+  const h=harness();mutate(h);const result=await h.webhook();
+  assert.equal(result.status,409);assert.equal(result.body.error,'PAYMENT_MISMATCH');
+  assert.equal(h.get('commercial_orders/'+orderId).status,'pending_test');assert.equal(h.get('commercial_provisioning_outbox/'+orderId),undefined);assert.equal(h.writes.length,0);
+ }
 });
 
 function openSession(h){
