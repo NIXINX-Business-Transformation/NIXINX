@@ -28,7 +28,17 @@ export async function findCommercialCaseEvidence(config:Config,source:Source,sen
   const jsm=await send(base+'/rest/servicedeskapi/request/'+encodeURIComponent(row.key),{method:'GET',headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
   if(!jsm.ok)return review();
   const actual=obj(await jsm.json());
-  if(!actual||actual.issueKey!==row.key||String(actual.issueId)!==row.id||String(actual.serviceDeskId)!=='1'||(actual.requestTypeId!==undefined&&String(actual.requestTypeId)!=='1'))return review();
+  if(!actual||actual.issueKey!==row.key||String(actual.issueId)!==row.id)return review();
+  // Require positive evidence from at least one representation; reject disagreement,
+  // malformed nested metadata, or any conflicting supplied value.
+  function agrees(direct:string,nested:string):boolean{
+   const flat=actual![direct],raw=actual![nested],nestedValue=obj(raw)?.id;
+   const valid=(v:unknown)=>v==='1'||v===1;
+   if(flat!==undefined&&!valid(flat))return false;
+   if(raw!==undefined&&!valid(nestedValue))return false;
+   return valid(flat)||valid(nestedValue);
+  }
+  if(!agrees('serviceDeskId','serviceDesk')||!agrees('requestTypeId','requestType'))return review();
   return {status:'CANDIDATE',issueKey:row.key,issueId:row.id,reference:expected.reference};
  }catch{return review();}
 }

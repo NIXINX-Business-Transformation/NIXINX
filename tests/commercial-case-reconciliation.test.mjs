@@ -14,7 +14,7 @@ const cfg={enabled:true,projectKey:'DEV',cloudId:'550cce4c-1445-4d1a-bcdf-911284
 const src={collection:'commercial_support_requests',id:'a'.repeat(64),kind:'support'};
 const expected=intake.describeCommercialCase(src);
 const row={key:'DEV-12',id:'123',fields:{summary:expected.summary,project:{key:'DEV',id:'10000'},issuetype:{id:'10001'},customfield_10010:{requestType:{id:1,serviceDeskId:1,issueTypeId:10001}}}};
-const result={issueKey:'DEV-12',issueId:'123',serviceDeskId:'1'};
+const result={issueKey:'DEV-12',issueId:'123',serviceDeskId:'1',requestTypeId:'1'};
 const json=x=>new Response(JSON.stringify(x));
 test('only exact single match and independent JSM read produce candidate; no write',async()=>{
  let calls=0;
@@ -37,4 +37,15 @@ test('remote errors or conflicting JSM identity never return candidate; disabled
   let calls=0;assert.deepEqual(await find(cfg,src,async()=>++calls===1?json({isLast:true,issues:[row]}):response),{status:'REVIEW'});assert.equal(calls,2);
  }
  await assert.rejects(find({...cfg,enabled:false},src,async()=>{throw Error('unexpected');}),/JIRA_NOT_CONFIGURED/);
+});
+
+test('accept consistent flat or nested JSM metadata; require both desk and type evidence',async()=>{
+ const flat={issueKey:'DEV-12',issueId:'123',serviceDeskId:'1',requestTypeId:'1'};
+ const nested={issueKey:'DEV-12',issueId:'123',serviceDesk:{id:1},requestType:{id:1}};
+ for(const v of [flat,nested,{...flat,...nested}]){
+  let calls=0;assert.equal((await find(cfg,src,async()=>++calls===1?json({isLast:true,issues:[row]}):json(v))).status,'CANDIDATE');
+ }
+ for(const v of [{...flat,requestType:{id:'2'}},{...nested,requestTypeId:'2'},{...flat,serviceDesk:{id:2}},{...nested,serviceDeskId:2},{...flat,requestType:{}},{...flat,requestType:null},{...flat,requestTypeId:undefined},{...flat,serviceDeskId:undefined},{...flat,requestTypeId:true}]){
+  let calls=0;assert.deepEqual(await find(cfg,src,async()=>++calls===1?json({isLast:true,issues:[row]}):json(v)),{status:'REVIEW'});
+ }
 });
