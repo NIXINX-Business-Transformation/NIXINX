@@ -27,3 +27,4 @@ jobs:
       - run: node --test tests/commercial-crm-operation-policy.test.mjs
       - run: node --test tests/commercial-crm-wif.test.mjs
       - run: node --test tests/commercial-crm-authorization.test.mjs
+      - run: node --test tests/commercial-crm-receiver.test.mjs
