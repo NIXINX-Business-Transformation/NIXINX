@@ -1,0 +1,12 @@
+export const CRM_PROJECT_ID: 'nixinx-crm';
+export const GOOGLE_ISSUER: 'https://accounts.google.com';
+export type ReadOperation = 'queue.read' | 'case.read' | 'case.transitions.read';
+export type SourceCategory = 'lead' | 'support' | 'claim' | 'cancellation';
+export type VerifiedIdentity = Readonly<{projectId: typeof CRM_PROJECT_ID; uid: string; issuer: typeof GOOGLE_ISSUER; subject: string}>;
+export type ApprovedOperator = Readonly<VerifiedIdentity & {active: boolean; role: 'commercial-operator'; readOperations: readonly ReadOperation[]; readSourceCategories: readonly SourceCategory[]}>;
+type PolicyContext = {verifiedIdentity?: unknown; approvedOperators?: unknown; enabled?: boolean; operation?: unknown; key?: unknown; category?: unknown};
+export function canReadCommercialQueue(context?: PolicyContext): boolean;
+export function canReadCommercialOperation(context?: PolicyContext): boolean;
+export function canConsiderCommercialSource(context?: PolicyContext): boolean;
+export function validatePrivateOperatorRegistry(rows: unknown): readonly ApprovedOperator[];
+export function decodePrivateOperatorRegistry(raw: unknown): readonly ApprovedOperator[];
