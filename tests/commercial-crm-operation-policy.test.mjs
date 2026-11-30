@@ -31,3 +31,13 @@ test('source category is a separate necessary gate; consultation remains denied'
  assert.equal(canConsiderCommercialSource({...c,category:'lead',operation:'case.transitions.read'}),false);
  for(const scopes of [undefined,[],['lead','lead'],['lead','consultation']])assert.equal(canConsiderCommercialSource({...c,...withGrants(['case.read'],scopes),category:'support'}),false);
 });
+
+
+test('transition metadata requires both explicit grants including case read',()=>{
+ for(const grants of [['case.transitions.read'],['case.read'],['case.read','case.transitions.read']]){
+  const c={...withGrants(grants),operation:'case.transitions.read',key:'DEV-42'};
+  const expected=grants.length===2;
+  assert.equal(canReadCommercialOperation(c),expected);
+  assert.equal(canConsiderCommercialSource({...c,category:'lead'}),expected);
+ }
+});
