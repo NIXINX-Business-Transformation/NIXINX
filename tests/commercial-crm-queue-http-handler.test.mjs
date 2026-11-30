@@ -41,7 +41,7 @@ function caseFixture(operation='case.read'){
  const f=fixture(),q=buildCaseRequest({operatorProof:'fixture.operator',key:detail.key,operation});
  let reads=0;
  f.deps.verifyWorkloadProof=async()=>({iss:'https://accounts.google.com',sub:WORKLOAD_SUBJECT,aud:q.audience,iat:q.envelope.issuedAt,exp:q.envelope.issuedAt+3600});
- f.deps.authorizeCaseOperation=async args=>args.operation===operation&&args.key===detail.key&&args.identity.uid===identity.uid;
+ f.deps.authorizeCaseOperation=async args=>(args.operation==='case.read'||args.operation===operation)&&args.key===detail.key&&args.identity.uid===identity.uid;
  f.deps.readCase=async args=>{reads++;assert.deepEqual(args,{identity,key:detail.key,operation});return {status:'OK',record:detail,...(operation==='case.transitions.read'?{transitions:[{id:'21',targetState:'DONE',requiresInput:true}]}:{})}};
  return {...f,q,caseReads:()=>reads,request:(e=q.envelope)=>makeRequest(QUEUE_ENDPOINT,{},JSON.stringify(e))};
 }
@@ -74,3 +74,14 @@ test('case response rejects leakage or mismatched case',async()=>{
  assert.equal(result.record.category,'consultation');
  }
  });
+
+
+test('transition request requires both permissions before reservation and source reads',async()=>{
+ for(const grant of ['case.read','case.transitions.read']){
+  const f=caseFixture('case.transitions.read');let reservations=0;
+  f.deps.authorizeCaseOperation=async args=>args.operation===grant;
+  f.deps.reserveOnce=async()=>{reservations++;return true};
+  assert.equal((await f.handler(f.request())).status,403);
+  assert.equal(reservations,0);assert.equal(f.caseReads(),0);assert.equal(f.reads(),0);
+ }
+});
