@@ -1,6 +1,6 @@
 // Owner-authorized synthetic-only pilot. No unscoped production route.
-import {getLeadApp} from '../../../../lib/firebase-admin';
-import {createCommercialCrmReceiver} from '../../../../lib/commercial-crm-receiver';
+import {getLeadApp} from '../../../../../lib/firebase-admin';
+import {createCommercialCrmReceiver} from '../../../../../lib/commercial-crm-receiver';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 let cached:ReturnType<typeof createCommercialCrmReceiver>|undefined;
