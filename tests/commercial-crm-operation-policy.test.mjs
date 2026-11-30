@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validatePrivateOperatorRegistry,canReadCommercialOperation,canConsiderCommercialSource,canReadCommercialQueue,CRM_PROJECT_ID,GOOGLE_ISSUER} from '../lib/crm-protocol/operator-policy.mjs';
+import {decodePrivateOperatorRegistry,validatePrivateOperatorRegistry,canReadCommercialOperation,canConsiderCommercialSource,canReadCommercialQueue,CRM_PROJECT_ID,GOOGLE_ISSUER} from '../lib/crm-protocol/operator-policy.mjs';
 const identity={projectId:CRM_PROJECT_ID,uid:'fixture-operator',issuer:GOOGLE_ISSUER,subject:'12345'};
 const operator={...identity,role:'commercial-operator',active:true};
 const context={verifiedIdentity:identity,enabled:true,approvedOperators:[operator]};
@@ -56,5 +56,15 @@ test('private registry snapshot validates exact identity and explicit scope with
  assert.deepEqual(validatePrivateOperatorRegistry([]),[]);
  for(const bad of [undefined,null,{},[entry,entry],[entry,{...entry,uid:'other'}],[entry,{...entry,subject:'67890'}],[{...entry,email:'fixture@example.invalid'}],[{...entry,subject:'bad'}],[{...entry,projectId:'nixinx-bt'}],[{...entry,role:'control-admin'}],[{...entry,active:'true'}],[{...entry,readOperations:undefined}],[{...entry,readOperations:['case.transitions.read']}],[{...entry,readOperations:['queue.read','queue.read']}],[{...entry,readSourceCategories:['consultation']}]]){
   assert.throws(()=>validatePrivateOperatorRegistry(bad),{message:'CRM_OPERATOR_REGISTRY_INVALID'});
+ }
+});
+
+
+test('private configuration decoding rejects missing or malformed data without leaking input',()=>{
+ const entry={...operator,readOperations:['queue.read'],readSourceCategories:['support']};
+ assert.deepEqual(decodePrivateOperatorRegistry(JSON.stringify([entry])),[entry]);
+ assert.deepEqual(decodePrivateOperatorRegistry('[]'),[]);
+ for(const bad of [undefined,'','{private invalid value}',JSON.stringify({operators:[entry]}),JSON.stringify([entry,entry]),' '.repeat(32769)]){
+  assert.throws(()=>decodePrivateOperatorRegistry(bad),{message:'CRM_OPERATOR_REGISTRY_INVALID'});
  }
 });

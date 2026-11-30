@@ -8,7 +8,7 @@ const row={key:'DEV-42',summary:'NIXINX support NXCASE-V1-'+'a'.repeat(64),statu
 const makeRequest=(url=QUEUE_ENDPOINT,extra={},body=JSON.stringify(req.envelope))=>new Request(url,{method:'POST',headers:{Authorization:'Bearer fixture.workload','Content-Type':'application/json',...extra},body});
 function fixture(){
  let reads=0;const seen=new Set();
- const deps={verifyWorkloadProof:async({token,audience})=>{assert.equal(token,'fixture.workload');assert.equal(audience,req.audience);return {iss:'https://accounts.google.com',sub:WORKLOAD_SUBJECT,aud:audience,iat:now,exp:now+3600}},verifyOperatorProof:async()=>identity,loadCommercialOperators:async()=>[{...identity,active:true,role:'commercial-operator',readOperations:['queue.read']}],reserveOnce:async({requestId})=>{if(seen.has(requestId))return false;seen.add(requestId);return true},ownsCursor:async()=>false,getJiraConfig:async()=>({fixture:true}),readQueue:async()=>{reads++;return {items:[row]}},resolveAuthorizedBinding:async()=>true,issueCursor:async()=> 'opaque'};
+ const deps={verifyWorkloadProof:async({token,audience})=>{assert.equal(token,'fixture.workload');assert.equal(audience,req.audience);return {iss:'https://accounts.google.com',sub:WORKLOAD_SUBJECT,aud:audience,iat:now,exp:now+3600}},verifyOperatorProof:async()=>identity,loadCommercialOperators:async()=>[{...identity,active:true,role:'commercial-operator',readOperations:['queue.read','case.read','case.transitions.read']}],reserveOnce:async({requestId})=>{if(seen.has(requestId))return false;seen.add(requestId);return true},ownsCursor:async()=>false,getJiraConfig:async()=>({fixture:true}),readQueue:async()=>{reads++;return {items:[row]}},resolveAuthorizedBinding:async()=>true,issueCursor:async()=> 'opaque'};
  return {deps,reads:()=>reads,handler:createCrmQueueHttpHandler({enabled:true,privacyVerified:true,deps})};
 }
 test('authorized fixed POST passes existing receiver and no-store; replay denied',async()=>{
@@ -85,3 +85,13 @@ test('transition request requires both permissions before reservation and source
   assert.equal(reservations,0);assert.equal(f.caseReads(),0);assert.equal(f.reads(),0);
  }
 });
+
+ test('case registry denies before reservation or read even if additional policy allows',async()=>{
+  for(const grants of [['queue.read'],['case.read'],['case.transitions.read']]){
+   const f=caseFixture('case.transitions.read');let reservations=0;
+   f.deps.loadCommercialOperators=async()=>[{...identity,active:true,role:'commercial-operator',readOperations:grants}];
+   f.deps.authorizeCaseOperation=async()=>true;
+   f.deps.reserveOnce=async()=>{reservations++;return true};
+   assert.equal((await f.handler(f.request())).status,403);assert.equal(reservations,0);assert.equal(f.caseReads(),0);
+  }
+ });
