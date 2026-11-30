@@ -25,3 +25,4 @@ jobs:
       - run: node --test tests/commercial-crm-identity.test.mjs
       - run: node --test tests/commercial-crm-queue-http-handler.test.mjs
       - run: node --test tests/commercial-crm-operation-policy.test.mjs
+      - run: node --test tests/commercial-crm-wif.test.mjs
