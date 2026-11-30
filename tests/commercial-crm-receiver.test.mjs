@@ -7,9 +7,9 @@ import {createCrmQueueHttpHandler} from '../lib/commercial-crm-queue-http-handle
 import {buildQueueRequest,buildCaseRequest,WORKLOAD_SUBJECT,QUEUE_ENDPOINT} from '../lib/crm-protocol/commercial-queue-protocol.mjs';
 const require=createRequire(import.meta.url);
 const src=ts.transpileModule(fs.readFileSync(new URL('../lib/commercial-crm-receiver.ts',import.meta.url),'utf8'),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
-const identity={projectId:'nixinx-crm',uid:'fixture0000000000000',issuer:'https://accounts.google.com',subject:'12345'};
+const identity={projectId:'nixinx-crm',uid:'fixture',issuer:'https://accounts.google.com',subject:'12345'};
 const ref='NXCASE-V1-'+'a'.repeat(64),row={key:'DEV-42',summary:'NIXINX lead '+ref,state:'OPEN',statusId:'1',updated:'2026-11-29T12:00:00Z'};
-const data={qaFixture:'fixture0000000000000',jiraCase:{issueKey:'DEV-42',reference:ref}},source={kind:'lead',collection:'marketing_leads',id:'fixture'};
+const data={qaFixture:'fixture0000000000000',jiraCase:{issueKey:'DEV-42',reference:ref}},source={kind:'lead',collection:'marketing_leads',id:'fixture0000000000000'};
 const env={VERCEL:'1',VERCEL_ENV:'production',CRM_RECEIVER_AUTH_ENABLED:'true',JIRA_INTEGRATION_ENABLED:'true'};
 function fixture(){
  const calls=[],seen=new Set(),state={allow:true,valid:true};
