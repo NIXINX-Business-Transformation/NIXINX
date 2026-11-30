@@ -1,11 +1,9 @@
 // Temporary owner-authorized protected Auth-only probe; no receiver or Jira.
-import {getApps,initializeApp} from 'firebase-admin/app';
-import {getAuth} from 'firebase-admin/auth';
 import {createCommercialCrmCredential} from '../../../../lib/commercial-crm-wif';
 import {decodePrivateOperatorRegistry} from '../../../../lib/crm-protocol/operator-policy.mjs';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
-const PROJECT='nixinx-crm', APP='crm-temporary-commercial-wif-probe';
+const LOOKUP='https://identitytoolkit.googleapis.com/v1/projects/nixinx-crm/accounts:lookup';
 const UNTIL=Date.parse('2026-12-02T00:00:00Z');
 const headers={'Cache-Control':'no-store','Content-Type':'application/json; charset=utf-8'};
 const reply=(status:number,body:object)=>new Response(JSON.stringify(body),{status,headers});
@@ -30,11 +28,17 @@ export async function POST(request:Request){
   const operator=active[0];
   // Local-only explicit probe authorization: no process.env mutation, no receiver mounted.
   const credential=createCommercialCrmCredential({enabled:true,env:{VERCEL:process.env.VERCEL,VERCEL_ENV:process.env.VERCEL_ENV,CRM_RECEIVER_AUTH_ENABLED:'true'}});
-  const app=getApps().find(a=>a.name===APP)??initializeApp({projectId:PROJECT,credential},APP);
-  if(app.options.projectId!==PROJECT)throw Error('PROJECT');
-  const user=await getAuth(app).getUser(operator.uid);
-  const links=user.providerData.filter(p=>p.providerId==='google.com');
-  if(user.uid!==operator.uid||user.disabled||user.emailVerified!==true||links.length!==1||links[0].uid!==operator.subject)throw Error('IDENTITY');
+  // Use the same IAM permission without registering a Firebase Admin app.
+  // https://docs.cloud.google.com/identity-platform/docs/reference/rest/v1/projects.accounts/lookup
+  const token=await credential.getAccessToken();
+  const response=await fetch(LOOKUP,{method:'POST',headers:{Authorization:'Bearer '+token.access_token,'Content-Type':'application/json'},body:JSON.stringify({localId:[operator.uid]}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(10000)});
+  if(!response.ok)throw Error('LOOKUP');
+  const data=await response.json();
+  if(!Array.isArray(data?.users)||data.users.length!==1)throw Error('IDENTITY');
+  const user=data.users[0];
+  if(!user||user.localId!==operator.uid||(user.disabled!==undefined&&user.disabled!==false)||user.emailVerified!==true||user.tenantId!==undefined||!Array.isArray(user.providerUserInfo))throw Error('IDENTITY');
+  const links=user.providerUserInfo.filter((p:unknown)=>p&&typeof p==='object'&&'providerId' in p&&p.providerId==='google.com');
+  if(links.length!==1||links[0].rawId!==operator.subject||(links[0].federatedId!==undefined&&links[0].federatedId!==operator.subject))throw Error('IDENTITY');
   return reply(200,{status:'PASS',identity:'COMERCIAL_AUTH_ONLY_VERIFIED'});
  }catch{return reply(503,{status:'NOT_VERIFIED'});}
 }
