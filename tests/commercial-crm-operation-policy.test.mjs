@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {canReadCommercialOperation,canConsiderCommercialSource,canReadCommercialQueue,CRM_PROJECT_ID,GOOGLE_ISSUER} from '../lib/crm-protocol/operator-policy.mjs';
+import {validatePrivateOperatorRegistry,canReadCommercialOperation,canConsiderCommercialSource,canReadCommercialQueue,CRM_PROJECT_ID,GOOGLE_ISSUER} from '../lib/crm-protocol/operator-policy.mjs';
 const identity={projectId:CRM_PROJECT_ID,uid:'fixture-operator',issuer:GOOGLE_ISSUER,subject:'12345'};
 const operator={...identity,role:'commercial-operator',active:true};
 const context={verifiedIdentity:identity,enabled:true,approvedOperators:[operator]};
@@ -39,5 +39,22 @@ test('transition metadata requires both explicit grants including case read',()=
   const expected=grants.length===2;
   assert.equal(canReadCommercialOperation(c),expected);
   assert.equal(canConsiderCommercialSource({...c,category:'lead'}),expected);
+ }
+});
+
+
+test('private registry snapshot validates exact identity and explicit scope without granting by default',()=>{
+ const entry={...operator,readOperations:[],readSourceCategories:[]};
+ const snapshot=validatePrivateOperatorRegistry([entry]);
+ assert.deepEqual(snapshot,[entry]);
+ assert.equal(Object.isFrozen(snapshot),true);
+ assert.equal(Object.isFrozen(snapshot[0]),true);
+ assert.equal(Object.isFrozen(snapshot[0].readOperations),true);
+ assert.equal(canReadCommercialOperation({...context,approvedOperators:snapshot,operation:'queue.read'}),false);
+ const scoped={...entry,readOperations:['queue.read'],readSourceCategories:['lead']};
+ assert.equal(canReadCommercialOperation({...context,approvedOperators:validatePrivateOperatorRegistry([scoped]),operation:'queue.read'}),true);
+ assert.deepEqual(validatePrivateOperatorRegistry([]),[]);
+ for(const bad of [undefined,null,{},[entry,entry],[entry,{...entry,uid:'other'}],[entry,{...entry,subject:'67890'}],[{...entry,email:'fixture@example.invalid'}],[{...entry,subject:'bad'}],[{...entry,projectId:'nixinx-bt'}],[{...entry,role:'control-admin'}],[{...entry,active:'true'}],[{...entry,readOperations:undefined}],[{...entry,readOperations:['case.transitions.read']}],[{...entry,readOperations:['queue.read','queue.read']}],[{...entry,readSourceCategories:['consultation']}]]){
+  assert.throws(()=>validatePrivateOperatorRegistry(bad),{message:'CRM_OPERATOR_REGISTRY_INVALID'});
  }
 });
