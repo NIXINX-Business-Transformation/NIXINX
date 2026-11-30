@@ -22,17 +22,17 @@ function fixture(){
   authorizeCaseOperation:async({identity:i})=>i===current,authorizeQueueSource:sourceCheck,authorizeCaseRead:sourceCheck,authorizeTransitionRead:sourceCheck};
  }}}},
  './commercial-crm-transport-store':{createCrmTransportStore(o){assert.equal(o.app,app);assert.equal(o.approved,true);calls.push('store');return {reserveOnce:async({requestId})=>{calls.push('reserve');if(seen.has(requestId))return false;seen.add(requestId);return true;},ownsCursor:async()=>false,resolveCursor:async()=>null,issueCursor:async()=>{throw Error('unexpected cursor');}};}},
- './commercial-crm-binding-resolver':{createCommercialBindingResolver(o){return async({identity:i})=>o.authorizeSource(i,source,data);},createCommercialCaseReader(o){return async({identity:i,operation})=>{if(!await o.authorizeCaseRead(i,source,data)||operation==='case.transitions.read'&&!await o.authorizeTransitionRead(i,source,data))return {status:'DENIED'};calls.push('detail');return {status:'OK',record:{key:row.key,category:'lead',state:'OPEN',updated:row.updated},...(operation==='case.transitions.read'?{transitions:[]}:{})};};}},
+ './commercial-crm-binding-resolver':{createCommercialOriginalSourcePolicy(o){assert.equal(o.app,app);assert.equal(o.sourceEvidenceVerified,true);return async()=>state.allow;},createCommercialBindingResolver(o){return async({identity:i})=>o.authorizeSource(i,source,data);},createCommercialCaseReader(o){return async({identity:i,operation})=>{if(!await o.authorizeCaseRead(i,source,data)||operation==='case.transitions.read'&&!await o.authorizeTransitionRead(i,source,data))return {status:'DENIED'};calls.push('detail');return {status:'OK',record:{key:row.key,category:'lead',state:'OPEN',updated:row.updated},...(operation==='case.transitions.read'?{transitions:[]}:{})};};}},
  './commercial-jira-oauth':{getCommercialJiraConfig:async()=>{calls.push('jiraConfig');return {fixture:true};}},
  './commercial-request-queue':{readCommercialQueue:async()=>{calls.push('queue');return {items:[row]};}},
  './commercial-crm-queue-http-handler.mjs':{createCrmQueueHttpHandler}};
  const m={exports:{}};new Function('module','exports','require','process',src)(m,m.exports,k=>deps[k]??require(k),{env});
- const opts={app,enabled:true,privacyVerified:true,transportVerified:true,authorizeOriginalSource:async()=>state.allow};
+ const opts={app,enabled:true,privacyVerified:true,transportVerified:true,sourceEvidenceVerified:true};
  return {create:m.exports.createCommercialCrmReceiver,opts,calls,state};
 }
 const request=q=>new Request(QUEUE_ENDPOINT,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer fixture.workload'},body:JSON.stringify(q.envelope)});
 test('requires all real runtime gates before constructing any dependency',()=>{
- for(const change of [{enabled:false},{privacyVerified:false},{transportVerified:false},{app:{options:{projectId:'nixinx-crm'}}},{authorizeOriginalSource:null}]){
+ for(const change of [{enabled:false},{privacyVerified:false},{transportVerified:false},{app:{options:{projectId:'nixinx-crm'}}},{sourceEvidenceVerified:false}]){
   const f=fixture();assert.throws(()=>f.create({...f.opts,...change}),/CRM_RECEIVER_UNAVAILABLE/);assert.deepEqual(f.calls,[]);
  }
  const f=fixture();env.JIRA_INTEGRATION_ENABLED='false';try{assert.throws(()=>f.create(f.opts),/CRM_RECEIVER_UNAVAILABLE/);assert.deepEqual(f.calls,[]);}finally{env.JIRA_INTEGRATION_ENABLED='true';}

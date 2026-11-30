@@ -115,3 +115,21 @@ test('original-source policy checks current authenticated request holder and exc
   holder=changed;assert.equal(await authorize(request),false);
  }
 });
+
+test('lead original permits only explicit active follow-up consent, never historical or withdrawn',async()=>{
+ const lead={collection:'marketing_leads',id:'x'.repeat(20),kind:'lead'};
+ const current={source:'nixinx.com',schemaVersion:1,status:'new',createdAt:Timestamp.fromMillis(1000),consentAt:Timestamp.fromMillis(1000),privacyNoticeVersion:'2026-11-18',crmFollowUpConsent:'ACTIVE',jiraCase:{issueKey:key}};
+ const {createCommercialOriginalSourcePolicy}=load('commercial-crm-binding-resolver.ts',{'./commercial-case-intake':intake,'./commercial-request-queue':{},'./commercial-case-reconciliation':{},'firebase-admin/auth':{getAuth:()=>({getUser:async()=>{throw Error('unexpected Auth read for lead')}})}});
+ const authorize=createCommercialOriginalSourcePolicy({app:{options:{projectId:'nixinx-bt'}},sourceEvidenceVerified:true});
+ const input={identity,operation:'case.read',key,source:lead,data:current};
+ assert.equal(await authorize(input),true);
+ for(const patch of [{crmFollowUpConsent:undefined},{crmFollowUpConsent:'WITHDRAWN'},{crmFollowUpConsent:true},{privacyNoticeVersion:'unknown'},{consentAt:undefined},{consentAt:Timestamp.fromMillis(Date.now()+600000)},{status:'closed'},{source:'other'},{jiraCase:{issueKey:'DEV-99'}}]){
+  assert.equal(await authorize({...input,data:{...current,...patch}}),false);
+ }
+ assert.equal(await authorize({...input,source:{...lead,id:'invalid'}}),false);
+});
+test('lead state is persisted by the existing consent-gated server creation, not a backfill',()=>{
+ const route=fs.readFileSync(new URL('../app/api/leads/route.ts',import.meta.url),'utf8');
+ assert.match(route,/if\(!consent\|\|/);
+ assert.match(route,/tx\.create\(leadRef,\{[\s\S]*?consentAt:FieldValue\.serverTimestamp\(\)[\s\S]*?crmFollowUpConsent:'ACTIVE'/);
+});

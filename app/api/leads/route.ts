@@ -47,7 +47,7 @@ export async function POST(request:NextRequest) {
       tx.create(leadRef,{
         name,email:email.toLowerCase(),company,message,intent,locale,consentAt:FieldValue.serverTimestamp(),
         createdAt:FieldValue.serverTimestamp(),status:'new',source:'nixinx.com',schemaVersion:1,
-        privacyNoticeVersion:'2026-11-18',internalNotification:{status:'PENDING',provider:'resend'},
+        privacyNoticeVersion:'2026-11-18',crmFollowUpConsent:'ACTIVE',internalNotification:{status:'PENDING',provider:'resend'},
       });
     });
     // The lead is already committed. A transport or audit error must not turn a saved lead into a failed submission.

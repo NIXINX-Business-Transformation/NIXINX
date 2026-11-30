@@ -3,20 +3,20 @@ import 'server-only';
 import type {App} from 'firebase-admin/app';
 import {createCommercialCrmAuthorization} from './commercial-crm-authorization';
 import {createCrmTransportStore} from './commercial-crm-transport-store';
-import {createCommercialBindingResolver,createCommercialCaseReader} from './commercial-crm-binding-resolver';
+import {createCommercialBindingResolver,createCommercialCaseReader,createCommercialOriginalSourcePolicy} from './commercial-crm-binding-resolver';
 import {getCommercialJiraConfig} from './commercial-jira-oauth';
 import {readCommercialQueue} from './commercial-request-queue';
 import {createCrmQueueHttpHandler} from './commercial-crm-queue-http-handler.mjs';
 
-type OriginalPolicy=Parameters<typeof createCommercialCrmAuthorization>[0]['authorizeOriginalSource'];
-export function createCommercialCrmReceiver({app,enabled,privacyVerified,transportVerified,authorizeOriginalSource}:{app:App;enabled:boolean;privacyVerified:boolean;transportVerified:boolean;authorizeOriginalSource:OriginalPolicy}){
+export function createCommercialCrmReceiver({app,enabled,privacyVerified,transportVerified,sourceEvidenceVerified}:{app:App;enabled:boolean;privacyVerified:boolean;transportVerified:boolean;sourceEvidenceVerified:boolean}){
  // The server caller must verify actual privacy, source and storage preconditions.
  // The approved design alone is not a runtime verification.
  if(enabled!==true||privacyVerified!==true||transportVerified!==true||
     process.env.VERCEL!=='1'||process.env.VERCEL_ENV!=='production'||
     process.env.CRM_RECEIVER_AUTH_ENABLED!=='true'||process.env.JIRA_INTEGRATION_ENABLED!=='true'||
     process.env.FIRESTORE_EMULATOR_HOST!==undefined||process.env.FIREBASE_AUTH_EMULATOR_HOST!==undefined||
-    app?.options.projectId!=='nixinx-bt'||typeof authorizeOriginalSource!=='function')throw Error('CRM_RECEIVER_UNAVAILABLE');
+    app?.options.projectId!=='nixinx-bt'||sourceEvidenceVerified!==true)throw Error('CRM_RECEIVER_UNAVAILABLE');
+ const authorizeOriginalSource=createCommercialOriginalSourcePolicy({app,sourceEvidenceVerified});
  const auth=createCommercialCrmAuthorization({enabled,privacyVerified,authorizeOriginalSource});
  const store=createCrmTransportStore({app,approved:transportVerified});
  return async (request:Request)=>{

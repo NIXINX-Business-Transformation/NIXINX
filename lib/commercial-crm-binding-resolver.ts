@@ -121,9 +121,18 @@ export function createCommercialOriginalSourcePolicy({app,sourceEvidenceVerified
  if(app.options.projectId!=='nixinx-bt'||sourceEvidenceVerified!==true||process.env.FIREBASE_AUTH_EMULATOR_HOST!==undefined||process.env.FIRESTORE_EMULATOR_HOST!==undefined)throw Error('CRM_SOURCE_POLICY_UNVERIFIED');
  const auth=getAuth(app);
  return async ({operation,key,source,data})=>{
-  // Historical lead consent is not current withdrawal/retention evidence.
-  // Zite consultation remains excluded. Do not infer authorization from preferences.
-  if(!source||source.collection!=='commercial_support_requests'||!['support','claim','cancellation'].includes(source.kind))return false;
+  if(!source||!data||!['queue.read','case.read','case.transitions.read'].includes(operation)||!/^DEV-[1-9][0-9]{0,19}$/.test(key)||data.jiraCase?.issueKey!==key)return false;
+  if(source.collection==='marketing_leads'&&source.kind==='lead'){
+   // Only positive current state from the original server-created record.
+   // Legacy documents are denied; no backfill or inference from consentAt.
+   try{describeCommercialCase(source);}catch{return false;}
+   return data.source==='nixinx.com'&&data.schemaVersion===1&&data.status==='new'&&
+    data.privacyNoticeVersion==='2026-11-18'&&data.crmFollowUpConsent==='ACTIVE'&&
+    data.createdAt instanceof Timestamp&&data.consentAt instanceof Timestamp&&
+    data.consentAt.toMillis()<=Date.now()&&data.createdAt.toMillis()<=Date.now();
+  }
+  // Zite remains denied. Marketing preferences are not a grant.
+  if(source.collection!=='commercial_support_requests'||!['support','claim','cancellation'].includes(source.kind))return false;
   if(!['queue.read','case.read','case.transitions.read'].includes(operation)||!/^DEV-[1-9][0-9]{0,19}$/.test(key)||!data||data.jiraCase?.issueKey!==key||
     data.kind!==source.kind||data.status!=='OPEN'||!(data.createdAt instanceof Timestamp)||
     typeof data.uid!=='string'||!data.uid.length||data.uid.length>128||
