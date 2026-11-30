@@ -91,7 +91,8 @@ export function createCommercialCaseBindingResolver(options:Omit<Options,'author
 // No transition execution, no credentials, no endpoint or automatic activation.
 export function createCommercialCaseReader(options:Omit<Options,'authorizeSource'>&{enabled:boolean;privacyVerified:boolean;authorizeCaseRead:Options['authorizeSource'];authorizeTransitionRead:Options['authorizeSource']}){
  const detail=createCommercialCaseBindingResolver(options);
- const transition=createCommercialCaseBindingResolver({...options,authorizeCaseRead:options.authorizeTransitionRead});
+ const transition=createCommercialCaseBindingResolver({...options,authorizeCaseRead:async(identity,source,data)=>
+  await options.authorizeCaseRead(identity,source,data)===true&&await options.authorizeTransitionRead(identity,source,data)===true});
  return async (input:Pick<Input,'identity'|'key'>&{operation:'case.read'|'case.transitions.read'})=>{
   if(options.enabled!==true||options.privacyVerified!==true)return {status:'UNAVAILABLE'} as const;
   if(!input||!['case.read','case.transitions.read'].includes(input.operation))return {status:'DENIED'} as const;
