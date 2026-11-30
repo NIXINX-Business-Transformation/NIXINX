@@ -38,3 +38,10 @@ test('transition lookup accepts verified immutable ID only and performs GET',asy
  assert.equal(rows[0].targetState,'DONE');
  await assert.rejects(readCommercialTransitionsById(cfg,'DEV-42',()=>{throw Error('must not call')}),/JIRA_INVALID_ISSUE_ID/);
 });
+
+test('pilot queries exact issue only, denies cursor, injection and unexpected Jira rows',async()=>{
+ const v=await readCommercialQueue(cfg,undefined,async(_url,opt)=>{assert.equal(JSON.parse(opt.body).jql,'project = DEV AND key = DEV-1 ORDER BY updated DESC, key DESC');return json({issues:[issue],isLast:true});},'DEV-1');assert.equal(v.items.length,1);
+ await assert.rejects(readCommercialQueue(cfg,'cursor',async()=>{throw Error('must not call');},'DEV-1'),/JIRA_INVALID_PILOT_SCOPE/);
+ await assert.rejects(readCommercialQueue(cfg,undefined,async()=>json({issues:[issue],isLast:true}),'DEV-2'),/JIRA_INVALID_PILOT_SCOPE/);
+ await assert.rejects(readCommercialQueue(cfg,undefined,async()=>{throw Error('must not call');},'DEV-1 OR project=OTHER'),/JIRA_INVALID_PILOT_SCOPE/);
+});

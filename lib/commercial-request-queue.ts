@@ -17,11 +17,12 @@ export function queueState(projectKey:string,statusId:string):QueueState{
 function validateConfig(config:Config):void{
  if(!config.enabled||config.projectKey!=='DEV'||config.cloudId!==cloudId||!config.authorization||config.authorization.length>16384||/[\r\n]/.test(config.authorization)||! /^Bearer [A-Za-z0-9._~+\/=-]+$/.test(config.authorization))throw Error('JIRA_NOT_CONFIGURED');
 }
-export async function readCommercialQueue(config:Config,token?:string,send:typeof fetch=fetch):Promise<QueuePage>{
+export async function readCommercialQueue(config:Config,token?:string,send:typeof fetch=fetch,pilotKey?:string):Promise<QueuePage>{
  // Must be called only after a separate server-side commercial operator authorization check.
  validateConfig(config);
+ if(pilotKey!==undefined&&(!/^DEV-[1-9][0-9]{0,19}$/.test(pilotKey)||token!==undefined))throw Error('JIRA_INVALID_PILOT_SCOPE');
  if(token!==undefined&&(typeof token!=='string'||!token.length||token.length>4096||/[\r\n]/.test(token)))throw Error('JIRA_INVALID_CURSOR');
- const response=await send(site+'/rest/api/3/search/jql',{method:'POST',headers:{Authorization:config.authorization,Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({jql:'project = '+config.projectKey+' ORDER BY updated DESC, key DESC',fields:['summary','status','updated','project'],maxResults:25,...(token?{nextPageToken:token}:{})}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)}).catch(()=>{throw Error('JIRA_UNAVAILABLE');});
+ const response=await send(site+'/rest/api/3/search/jql',{method:'POST',headers:{Authorization:config.authorization,Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({jql:'project = '+config.projectKey+(pilotKey?' AND key = '+pilotKey:'')+' ORDER BY updated DESC, key DESC',fields:['summary','status','updated','project'],maxResults:25,...(token?{nextPageToken:token}:{})}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)}).catch(()=>{throw Error('JIRA_UNAVAILABLE');});
  if(!response.ok)throw Error(response.status===429?'JIRA_RATE_LIMITED':response.status===401||response.status===403?'JIRA_ACCESS_DENIED':'JIRA_UNAVAILABLE');
  const raw=object(await response.json().catch(()=>{throw Error('JIRA_INVALID_RESPONSE');}));
  if(!Array.isArray(raw.issues)||raw.issues.length>25||typeof raw.isLast!=='boolean')throw Error('JIRA_INVALID_RESPONSE');
@@ -30,6 +31,7 @@ export async function readCommercialQueue(config:Config,token?:string,send:typeo
   if(project.key!==config.projectKey||typeof row.key!=='string'||!new RegExp('^'+config.projectKey+'-[1-9][0-9]*$').test(row.key)||typeof fields.summary!=='string'||fields.summary.length>255||typeof status.id!=='string'||!/^\d{1,20}$/.test(status.id)||typeof status.name!=='string'||status.name.length>128||typeof fields.updated!=='string'||!Number.isFinite(Date.parse(fields.updated)))throw Error('JIRA_INVALID_RESPONSE');
   return {key:row.key,summary:fields.summary,state:queueState(config.projectKey,status.id),originalStatus:status.name,statusId:status.id,updated:fields.updated};
  });
+ if(pilotKey&&(items.some(row=>row.key!==pilotKey)||!raw.isLast))throw Error('JIRA_INVALID_PILOT_SCOPE');
  if(raw.isLast)return {items};
  if(typeof raw.nextPageToken!=='string'||!raw.nextPageToken.length||raw.nextPageToken.length>4096||/[\r\n]/.test(raw.nextPageToken)||raw.nextPageToken===token)throw Error('JIRA_INVALID_RESPONSE');
  return {items,nextPageToken:raw.nextPageToken};
