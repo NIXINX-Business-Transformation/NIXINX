@@ -127,7 +127,7 @@ export function createCommercialOriginalSourcePolicy({app,sourceEvidenceVerified
    // Legacy documents are denied; no backfill or inference from consentAt.
    try{describeCommercialCase(source);}catch{return false;}
    return data.source==='nixinx.com'&&data.schemaVersion===1&&data.status==='new'&&
-    data.privacyNoticeVersion==='2026-11-18'&&data.crmFollowUpConsent==='ACTIVE'&&
+    data.privacyNoticeVersion==='2026-11-30'&&data.crmFollowUpConsent==='ACTIVE'&&
     data.createdAt instanceof Timestamp&&data.consentAt instanceof Timestamp&&
     data.consentAt.toMillis()<=Date.now()&&data.createdAt.toMillis()<=Date.now();
   }
