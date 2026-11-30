@@ -69,11 +69,11 @@ test('case composition reads independently authorized detail; does not authorize
  assert.equal(f.details(),1);assert.equal(f.transitions(),0);
 });
 test('transition metadata independently authorized, minimal, and unavailable if detail changes',async()=>{
- const f=fixture(undefined,{transitionAuthorized:true});
+ const f=fixture(undefined,{caseAuthorized:true,transitionAuthorized:true});
  const r=await f.readCase({identity,key,operation:'case.transitions.read'});
  assert.equal(r.status,'OK');assert.deepEqual(r.transitions,[{id:'21',targetState:'DONE',requiresInput:true}]);
  assert.equal(f.details(),2);assert.equal(f.transitions(),1);assert.ok(!JSON.stringify(r).includes('private'));
- const changed=fixture(undefined,{transitionAuthorized:true,changed:true});
+ const changed=fixture(undefined,{caseAuthorized:true,transitionAuthorized:true,changed:true});
  assert.equal((await changed.readCase({identity,key,operation:'case.transitions.read'})).status,'UNAVAILABLE');
 });
 test('disabled, privacy pending, or write operation never reads source or Jira',async()=>{
@@ -83,4 +83,11 @@ test('disabled, privacy pending, or write operation never reads source or Jira',
   assert.notEqual((await f.readCase({identity,key,operation})).status,'OK');
   assert.equal(f.reads(),0);assert.equal(f.proofs(),0);assert.equal(f.details(),0);assert.equal(f.transitions(),0);
  }
+});
+
+
+test('transition-only source permission cannot disclose detail or query Jira',async()=>{
+ const f=fixture(undefined,{transitionAuthorized:true});
+ assert.equal((await f.readCase({identity,key,operation:'case.transitions.read'})).status,'DENIED');
+ assert.equal(f.proofs(),0);assert.equal(f.details(),0);assert.equal(f.transitions(),0);
 });
