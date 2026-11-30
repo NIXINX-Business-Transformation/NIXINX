@@ -10,7 +10,7 @@ const row={key:'DEV-42',summary:'NIXINX support '+ref,statusId:'1',state:'OPEN',
 function fixture(request=req){
  let calls=0,bindings=0;
  const deps={verifyWorkloadProof:async()=>({iss:'https://accounts.google.com',sub:WORKLOAD_SUBJECT,aud:request.audience,iat:now,exp:now+3600}),
- verifyOperatorProof:async()=>identity,loadCommercialOperators:async()=>[{...identity,active:true,role:'commercial-operator'}],
+ verifyOperatorProof:async()=>identity,loadCommercialOperators:async()=>[{...identity,active:true,role:'commercial-operator',readOperations:['queue.read']}],
  reserveOnce:async()=>true,ownsCursor:async()=>true,getJiraConfig:async()=>({fixture:true}),
  readQueue:async()=>{calls++;return {items:[row,{...row,key:'DEV-1',summary:'private synthetic'}],nextPageToken:'upstream'}},
  resolveAuthorizedBinding:async v=>{bindings++;assert.deepEqual(v,{identity,key:'DEV-42',reference:ref,category:'support'});return true},
@@ -46,3 +46,9 @@ test('malformed or duplicate rows and ambiguous cursors fail closed',async()=>{
   const f=fixture();f.deps.readQueue=async()=>({items});assert.equal((await receiveCrmQueue(f.opts)).status,'UNAVAILABLE');
  }
 });
+
+ test('role without queue.read cannot read Jira or reserve nonce',async()=>{
+ for(const grants of [undefined,[],['case.read'],['queue.read','queue.read']]){
+ const f=fixture();let reservations=0;f.deps.loadCommercialOperators=async()=>[{...identity,active:true,role:'commercial-operator',readOperations:grants}];f.deps.reserveOnce=async()=>{reservations++;return true};assert.equal((await receiveCrmQueue(f.opts)).status,'DENIED');assert.equal(f.calls(),0);assert.equal(f.bindings(),0);assert.equal(reservations,0);
+ }
+ });
