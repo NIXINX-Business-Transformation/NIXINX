@@ -1,6 +1,7 @@
 // UX-03 candidate: read existing source bindings only. No collection, index,
 // write, credential, route or automatic reconciliation created by this module.
 import type {App} from 'firebase-admin/app';
+import {getAuth} from 'firebase-admin/auth';
 import {getFirestore,Timestamp} from 'firebase-admin/firestore';
 import {describeCommercialCase,type Source} from './commercial-case-intake';
 import {findCommercialCaseEvidence} from './commercial-case-reconciliation';
@@ -110,5 +111,31 @@ export function createCommercialCaseReader(options:Omit<Options,'authorizeSource
    // transitions are explicitly marked for later workflow-specific handling.
    return {status:'OK',record,transitions:rows.map(row=>({id:row.id,targetState:row.targetState,requiresInput:row.hasScreen||row.requiredFields.length>0}))} as const;
   }catch{return {status:'UNAVAILABLE'} as const;}
+ };
+}
+
+// Candidate original-source policy for the existing authenticated support workflow.
+// Call only after verification of actual server-side provenance and approved service purpose.
+// The resolver still checks the canonical, unique linked binding before calling this policy.
+export function createCommercialOriginalSourcePolicy({app,sourceEvidenceVerified}:{app:App;sourceEvidenceVerified:boolean}):Parameters<typeof import('./commercial-crm-authorization').createCommercialCrmAuthorization>[0]['authorizeOriginalSource']{
+ if(app.options.projectId!=='nixinx-bt'||sourceEvidenceVerified!==true||process.env.FIREBASE_AUTH_EMULATOR_HOST!==undefined||process.env.FIRESTORE_EMULATOR_HOST!==undefined)throw Error('CRM_SOURCE_POLICY_UNVERIFIED');
+ const auth=getAuth(app);
+ return async ({operation,key,source,data})=>{
+  // Historical lead consent is not current withdrawal/retention evidence.
+  // Zite consultation remains excluded. Do not infer authorization from preferences.
+  if(!source||source.collection!=='commercial_support_requests'||!['support','claim','cancellation'].includes(source.kind))return false;
+  if(!['queue.read','case.read','case.transitions.read'].includes(operation)||!/^DEV-[1-9][0-9]{0,19}$/.test(key)||!data||data.jiraCase?.issueKey!==key||
+    data.kind!==source.kind||data.status!=='OPEN'||!(data.createdAt instanceof Timestamp)||
+    typeof data.uid!=='string'||!data.uid.length||data.uid.length>128||
+    typeof data.email!=='string'||!data.email.length||data.email.length>254||
+    (source.kind==='cancellation'?(typeof data.appId!=='string'||!data.appId.length):data.appId!==null))return false;
+  try{
+   describeCommercialCase(source);
+   const holder=await auth.getUser(data.uid);
+   // Verify the current owner of the original authenticated request, not the
+   // CRM operator's identity. No account or profile information is returned.
+   return holder.uid===data.uid&&holder.disabled===false&&holder.emailVerified===true&&
+    typeof holder.email==='string'&&holder.email.toLowerCase()===data.email.toLowerCase();
+  }catch{return false;}
  };
 }

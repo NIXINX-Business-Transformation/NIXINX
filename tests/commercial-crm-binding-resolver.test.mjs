@@ -91,3 +91,27 @@ test('transition-only source permission cannot disclose detail or query Jira',as
  assert.equal((await f.readCase({identity,key,operation:'case.transitions.read'})).status,'DENIED');
  assert.equal(f.proofs(),0);assert.equal(f.details(),0);assert.equal(f.transitions(),0);
 });
+
+test('original-source policy checks current authenticated request holder and excludes unaccredited sources',async()=>{
+ const base={...original,email:'fixture@example.invalid',appId:null};
+ const app={options:{projectId:'nixinx-bt'}};
+ let lookups=0,holder={uid:base.uid,email:base.email,disabled:false,emailVerified:true};
+ const deps={'./commercial-case-intake':intake,'./commercial-request-queue':{},'./commercial-case-reconciliation':{},'firebase-admin/auth':{getAuth(a){assert.equal(a,app);return {getUser:async uid=>{lookups++;assert.equal(uid,base.uid);if(!holder)throw Error('fixture unavailable');return holder;}}}}};
+ const {createCommercialOriginalSourcePolicy}=load('commercial-crm-binding-resolver.ts',deps);
+ assert.throws(()=>createCommercialOriginalSourcePolicy({app,sourceEvidenceVerified:false}),/CRM_SOURCE_POLICY_UNVERIFIED/);
+ const authorize=createCommercialOriginalSourcePolicy({app,sourceEvidenceVerified:true});
+ const request={identity,operation:'case.read',key,source,data:base};
+ assert.equal(await authorize(request),true);
+ for(const kind of ['claim','cancellation']){
+  const s={...source,kind};
+  assert.equal(await authorize({...request,source:s,data:{...base,kind,appId:kind==='cancellation'?'fixture-app':null}}),true);
+ }
+ const before=lookups;
+ for(const change of [{source:{collection:'marketing_leads',id:'x'.repeat(20),kind:'lead'}},{source:{collection:'marketing_assessment_notifications',id:'consultation-requested:NX-12345678',kind:'consultation'}},{operation:'case.transition.execute'},{data:{...base,status:'CLOSED'}},{data:{...base,uid:''}},{data:{...base,jiraCase:{issueKey:'DEV-43'}}},{source:{...source,id:'invalid'}}]){
+  assert.equal(await authorize({...request,...change}),false);
+ }
+ assert.equal(lookups,before);
+ for(const changed of [{...holder,disabled:true},{...holder,emailVerified:false},{...holder,email:'other@example.invalid'},{...holder,uid:'other'},null]){
+  holder=changed;assert.equal(await authorize(request),false);
+ }
+});
