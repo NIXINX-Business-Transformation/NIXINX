@@ -142,3 +142,41 @@ test('lead state is persisted by the existing consent-gated server creation, not
  const route=fs.readFileSync(new URL('../app/api/leads/route.ts',import.meta.url),'utf8');
  assert.match(route,/privacyNoticeVersion:'2026-11-30',crmFollowUpConsent:'ACTIVE'/);
 });
+
+
+test('withdrawal in the same original immediately excludes fresh queue, detail and transition reads',async()=>{
+ const lead={collection:'marketing_leads',id:'x'.repeat(20),kind:'lead'};
+ const ref=intake.describeCommercialCase(lead).reference;
+ let record={source:'nixinx.com',schemaVersion:1,status:'new',createdAt:Timestamp.fromMillis(1000),consentAt:Timestamp.fromMillis(1000),privacyNoticeVersion:'2026-11-30',crmFollowUpConsent:'ACTIVE',jiraCase:{schemaVersion:1,status:'LINKED',category:'lead',reference:ref,issueKey:key,issueId:'123',attempt:'12345678-1234-4123-8123-123456789abc'}};
+ let proofs=0,details=0,transitions=0,configs=0,auths=0;
+ const snapshot=()=>({id:lead.id,exists:true,data:()=>record});
+ const db={collection:collection=>({where:(field,op,value)=>({limit:n=>({get:async()=>{
+  assert.equal(op,'==');assert.equal(n,2);
+  return {docs:collection===lead.collection&&record.jiraCase[field.split('.')[1]]===value?[{...snapshot(),ref:{get:async()=>snapshot()}}]:[]};
+ }})})})};
+ const {createCommercialOriginalSourcePolicy,createCommercialBindingResolver,createCommercialCaseReader}=load('commercial-crm-binding-resolver.ts',{
+  './commercial-case-intake':intake,
+  'firebase-admin/auth':{getAuth:()=>({getUser:async()=>{auths++;throw Error('unexpected Auth read for lead')}})},
+  'firebase-admin/firestore':{...require('firebase-admin/firestore'),getFirestore:()=>db},
+  './commercial-case-reconciliation':{findCommercialCaseEvidence:async(c,s)=>{proofs++;assert.deepEqual(s,lead);return {status:'CANDIDATE',issueKey:key,issueId:'123',reference:ref}}},
+  './commercial-request-queue':{readCommercialCaseDetail:async()=>{details++;return {key,category:'lead',state:'OPEN',updated:'2026-11-30T12:00:00.000Z'}},readCommercialTransitionsById:async()=>{transitions++;return []}}
+ });
+ const app={options:{projectId:'nixinx-bt'}};
+ const policy=createCommercialOriginalSourcePolicy({app,sourceEvidenceVerified:true});
+ const getJiraConfig=async()=>{configs++;return {fixture:true}};
+ const check=operation=>async(i,s,d)=>policy({identity:i,source:s,data:d,operation,key});
+ const queue=createCommercialBindingResolver({app,getJiraConfig,authorizeSource:check('queue.read')});
+ const reader=createCommercialCaseReader({app,getJiraConfig,enabled:true,privacyVerified:true,authorizeCaseRead:check('case.read'),authorizeTransitionRead:check('case.transitions.read')});
+ const q={identity,key,reference:ref,category:'lead'};
+ assert.equal(await queue(q),true);
+ for(const operation of ['case.read','case.transitions.read'])assert.equal((await reader({identity,key,operation})).status,'OK');
+ const before={proofs,details,transitions,configs,auths};
+ assert.ok(before.proofs>0&&before.details>0&&before.transitions>0);
+ const preserved={...record};
+ // Simulate the approved manual update to the original, not a real Firestore write.
+ record={...record,crmFollowUpConsent:'WITHDRAWN'};
+ assert.deepEqual({...record,crmFollowUpConsent:'ACTIVE'},preserved);
+ assert.equal(await queue(q),false);
+ for(const operation of ['case.read','case.transitions.read'])assert.equal((await reader({identity,key,operation})).status,'DENIED');
+ assert.deepEqual({proofs,details,transitions,configs,auths},before);
+});
