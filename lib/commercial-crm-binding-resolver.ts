@@ -1,0 +1,150 @@
+// UX-03 candidate: read existing source bindings only. No collection, index,
+// write, credential, route or automatic reconciliation created by this module.
+import type {App} from 'firebase-admin/app';
+import {getAuth} from 'firebase-admin/auth';
+import {getFirestore,Timestamp} from 'firebase-admin/firestore';
+import {describeCommercialCase,type Source} from './commercial-case-intake';
+import {findCommercialCaseEvidence} from './commercial-case-reconciliation';
+import {readCommercialCaseDetail,readCommercialTransitionsById,type Config} from './commercial-request-queue';
+
+type Identity=Readonly<{projectId:string;uid:string;issuer:string;subject:string}>;
+type Category=Source['kind'];
+type Input={identity:Identity;key:string;reference:string;category:Category};
+type Binding=Readonly<{key:string;issueId:string;reference:string;category:Category}>;
+type Options={
+ app:App;
+ // Explicit per-source authorization, evaluated against current original data.
+ authorizeSource:(identity:Identity,source:Source,data:Readonly<FirebaseFirestore.DocumentData>)=>Promise<boolean>;
+ // Trusted existing Comercial OAuth config, obtained only after authorization.
+ getJiraConfig:()=>Promise<Config>;
+};
+const keyPattern=/^DEV-[1-9][0-9]{0,19}$/;
+const issueIdPattern=/^[1-9][0-9]{0,19}$/;
+const referencePattern=/^NXCASE-V1-[a-f0-9]{64}$/;
+const attemptPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
+function sourceFor(collection:string,id:string,category:Category):Source|null{
+ if(collection==='marketing_leads'&&category==='lead')return {collection,id,kind:category};
+ if(collection==='commercial_support_requests'&&(category==='support'||category==='claim'||category==='cancellation'))return {collection,id,kind:category};
+ return null;
+}
+function verifyCurrentSource(source:Source,data:FirebaseFirestore.DocumentData):boolean{
+ if(!(data.createdAt instanceof Timestamp))return false;
+ if(source.kind==='lead')return data.source==='nixinx.com'&&data.schemaVersion===1&&data.consentAt instanceof Timestamp;
+ if(source.kind==='consultation')return false; // Consent remains unaccredited.
+ return data.kind===source.kind&&typeof data.uid==='string'&&data.uid.length>0;
+}
+
+function createResolver({app,authorizeSource,getJiraConfig}:Options){
+ if(app.options.projectId!=='nixinx-bt'||typeof authorizeSource!=='function'||typeof getJiraConfig!=='function')throw Error('BINDING_RESOLVER_UNCONFIGURED');
+ const db=getFirestore(app);
+ return async ({identity,key,reference,category}:Omit<Input,'reference'|'category'>&Partial<Pick<Input,'reference'|'category'>>,keyOnly:boolean):Promise<Binding|null>=>{
+  if(!identity||identity.projectId!=='nixinx-crm'||identity.issuer!=='https://accounts.google.com'||typeof identity.uid!=='string'||!identity.uid.length||identity.uid.length>128||typeof identity.subject!=='string'||!/^[0-9]{1,255}$/.test(identity.subject)||typeof key!=='string'||!keyPattern.test(key)||(!keyOnly&&(typeof reference!=='string'||!referencePattern.test(reference)||!category||!['lead','support','claim','cancellation'].includes(category))))return null;
+  // Check every existing source collection for duplicate reference or issue-key
+  // bindings, including consultation; never trust a category-supplied collection.
+  // Bound each equality query to two results; ambiguity is denial, not first match.
+  const collections=['marketing_leads','commercial_support_requests','marketing_assessment_notifications'] as const;
+  const lookup=async(field:string,value:string)=> (await Promise.all(collections.map(collection=>db.collection(collection).where(field,'==',value).limit(2).get().then(s=>s.docs.map(doc=>({collection,doc})))))).flat();
+  // For a detail request the caller supplies only a key; derive category and
+  // reference from the original source rather than trusting client input.
+  const [keys,initialRefs]=await Promise.all([lookup('jiraCase.issueKey',key),keyOnly?Promise.resolve(null):lookup('jiraCase.reference',reference!)]);
+  if(keys.length!==1)return null;
+  const {collection,doc}=keys[0];
+  if(keyOnly){
+   const data=doc.data();
+   category=collection==='marketing_leads'?'lead':collection==='commercial_support_requests'?data.kind:undefined;
+   if(!category)return null;
+   const candidate=sourceFor(collection,doc.id,category);
+   if(!candidate)return null;
+   try{reference=describeCommercialCase(candidate).reference;}catch{return null;}
+  }
+  if(!category||typeof reference!=='string'||!referencePattern.test(reference))return null;
+  const refs=initialRefs??await lookup('jiraCase.reference',reference);
+  if(refs.length!==1||refs[0].collection!==collection||refs[0].doc.id!==doc.id)return null;
+  const source=sourceFor(collection,doc.id,category);
+  if(!source)return null;
+  try{if(describeCommercialCase(source).reference!==reference)return null;}catch{return null;}
+  // Re-read exact original after candidate lookup; do not return any data.
+  const current=await doc.ref.get();
+  const data=current.data(),b=data?.jiraCase;
+  if(!current.exists||!data||!verifyCurrentSource(source,data)||!object(b)||b.schemaVersion!==1||b.status!=='LINKED'||b.reference!==reference||b.category!==category||b.issueKey!==key||typeof b.issueId!=='string'||!issueIdPattern.test(b.issueId)||typeof b.attempt!=='string'||!attemptPattern.test(b.attempt))return null;
+  if(await authorizeSource(identity,source,data)!==true)return null;
+  // Reuse existing read-only Jira reconciliation, including immutable issue ID,
+  // project/desk/type evidence. No new Jira query implementation.
+  const evidence=await findCommercialCaseEvidence(await getJiraConfig(),source);
+  return evidence.status==='CANDIDATE'&&evidence.issueKey===key&&evidence.issueId===b.issueId&&evidence.reference===reference?Object.freeze({key,issueId:b.issueId,reference,category}):null;
+ };
+}
+
+// Existing queue API remains unchanged.
+export function createCommercialBindingResolver(options:Options){
+ const resolve=createResolver(options);
+ return async (input:Input):Promise<boolean>=> (await resolve(input,false))!==null;
+}
+// Separate operation-specific source policy, not a queue.read grant.
+export function createCommercialCaseBindingResolver(options:Omit<Options,'authorizeSource'>&{authorizeCaseRead:Options['authorizeSource']}){
+ const resolve=createResolver({...options,authorizeSource:options.authorizeCaseRead});
+ return async (input:Pick<Input,'identity'|'key'>):Promise<Binding|null>=>resolve({identity:input.identity,key:input.key},true);
+}
+
+// Unmounted composition: identity must come from an independently verified,
+// operation-bound request. A caller's asserted identity is not authentication.
+// No transition execution, no credentials, no endpoint or automatic activation.
+export function createCommercialCaseReader(options:Omit<Options,'authorizeSource'>&{enabled:boolean;privacyVerified:boolean;authorizeCaseRead:Options['authorizeSource'];authorizeTransitionRead:Options['authorizeSource']}){
+ const detail=createCommercialCaseBindingResolver(options);
+ const transition=createCommercialCaseBindingResolver({...options,authorizeCaseRead:async(identity,source,data)=>
+  await options.authorizeCaseRead(identity,source,data)===true&&await options.authorizeTransitionRead(identity,source,data)===true});
+ return async (input:Pick<Input,'identity'|'key'>&{operation:'case.read'|'case.transitions.read'})=>{
+  if(options.enabled!==true||options.privacyVerified!==true)return {status:'UNAVAILABLE'} as const;
+  if(!input||!['case.read','case.transitions.read'].includes(input.operation))return {status:'DENIED'} as const;
+  try{
+   const binding=await (input.operation==='case.read'?detail:transition)(input);
+   if(!binding)return {status:'DENIED'} as const;
+   const config=await options.getJiraConfig();
+   const record=await readCommercialCaseDetail(config,binding);
+   if(input.operation==='case.read')return {status:'OK',record} as const;
+   const rows=await readCommercialTransitionsById(config,binding.issueId);
+   const current=await readCommercialCaseDetail(config,binding);
+   if(current.state!==record.state||current.updated!==record.updated)return {status:'UNAVAILABLE'} as const;
+   // Metadata only, not an executable action. Do not expose arbitrary Jira
+   // labels, custom field names or resolution names. Screened/required-field
+   // transitions are explicitly marked for later workflow-specific handling.
+   return {status:'OK',record,transitions:rows.map(row=>({id:row.id,targetState:row.targetState,requiresInput:row.hasScreen||row.requiredFields.length>0}))} as const;
+  }catch{return {status:'UNAVAILABLE'} as const;}
+ };
+}
+
+// Candidate original-source policy for the existing authenticated support workflow.
+// Call only after verification of actual server-side provenance and approved service purpose.
+// The resolver still checks the canonical, unique linked binding before calling this policy.
+export function createCommercialOriginalSourcePolicy({app,sourceEvidenceVerified}:{app:App;sourceEvidenceVerified:boolean}):Parameters<typeof import('./commercial-crm-authorization').createCommercialCrmAuthorization>[0]['authorizeOriginalSource']{
+ if(app.options.projectId!=='nixinx-bt'||sourceEvidenceVerified!==true||process.env.FIREBASE_AUTH_EMULATOR_HOST!==undefined||process.env.FIRESTORE_EMULATOR_HOST!==undefined)throw Error('CRM_SOURCE_POLICY_UNVERIFIED');
+ const auth=getAuth(app);
+ return async ({operation,key,source,data})=>{
+  if(!source||!data||!['queue.read','case.read','case.transitions.read'].includes(operation)||!/^DEV-[1-9][0-9]{0,19}$/.test(key)||data.jiraCase?.issueKey!==key)return false;
+  if(source.collection==='marketing_leads'&&source.kind==='lead'){
+   // Only positive current state from the original server-created record.
+   // Legacy documents are denied; no backfill or inference from consentAt.
+   try{describeCommercialCase(source);}catch{return false;}
+   return data.source==='nixinx.com'&&data.schemaVersion===1&&data.status==='new'&&
+    data.privacyNoticeVersion==='2026-11-30'&&data.crmFollowUpConsent==='ACTIVE'&&
+    data.createdAt instanceof Timestamp&&data.consentAt instanceof Timestamp&&
+    data.consentAt.toMillis()<=Date.now()&&data.createdAt.toMillis()<=Date.now();
+  }
+  // Zite remains denied. Marketing preferences are not a grant.
+  if(source.collection!=='commercial_support_requests'||!['support','claim','cancellation'].includes(source.kind))return false;
+  if(!['queue.read','case.read','case.transitions.read'].includes(operation)||!/^DEV-[1-9][0-9]{0,19}$/.test(key)||!data||data.jiraCase?.issueKey!==key||
+    data.kind!==source.kind||data.status!=='OPEN'||!(data.createdAt instanceof Timestamp)||
+    typeof data.uid!=='string'||!data.uid.length||data.uid.length>128||
+    typeof data.email!=='string'||!data.email.length||data.email.length>254||
+    (source.kind==='cancellation'?(typeof data.appId!=='string'||!data.appId.length):data.appId!==null))return false;
+  try{
+   describeCommercialCase(source);
+   const holder=await auth.getUser(data.uid);
+   // Verify the current owner of the original authenticated request, not the
+   // CRM operator's identity. No account or profile information is returned.
+   return holder.uid===data.uid&&holder.disabled===false&&holder.emailVerified===true&&
+    typeof holder.email==='string'&&holder.email.toLowerCase()===data.email.toLowerCase();
+  }catch{return false;}
+ };
+}

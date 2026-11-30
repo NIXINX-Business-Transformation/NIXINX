@@ -18,3 +18,13 @@ jobs:
       - run: npm run build
       - run: node --test tests/assessment-event-notification.test.mjs
       - run: node --test tests/commercial-request-queue.test.mjs tests/commercial-jira-oauth.test.mjs tests/jira-readonly-proof.test.mjs
+      - run: node --test tests/commercial-case-intake.test.mjs tests/commercial-case-firestore.test.mjs tests/commercial-case-reconciliation.test.mjs
+      - run: node --test tests/commercial-crm-queue-receiver.test.mjs
+      - run: node --test tests/commercial-crm-binding-resolver.test.mjs
+      - run: node --test tests/commercial-crm-transport-store.test.mjs
+      - run: node --test tests/commercial-crm-identity.test.mjs
+      - run: node --test tests/commercial-crm-queue-http-handler.test.mjs
+      - run: node --test tests/commercial-crm-operation-policy.test.mjs
+      - run: node --test tests/commercial-crm-wif.test.mjs
+      - run: node --test tests/commercial-crm-authorization.test.mjs
+      - run: node --test tests/commercial-crm-receiver.test.mjs

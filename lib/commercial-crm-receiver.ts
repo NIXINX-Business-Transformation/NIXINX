@@ -1,0 +1,48 @@
+// Single unmounted assembly of existing CRM receiver modules. No new route.
+import 'server-only';
+import type {App} from 'firebase-admin/app';
+import {createCommercialCrmAuthorization} from './commercial-crm-authorization';
+import {createCrmTransportStore} from './commercial-crm-transport-store';
+import {createCommercialBindingResolver,createCommercialCaseReader,createCommercialOriginalSourcePolicy} from './commercial-crm-binding-resolver';
+import {getCommercialJiraConfig} from './commercial-jira-oauth';
+import {describeCommercialCase} from './commercial-case-intake';
+import {readCommercialQueue} from './commercial-request-queue';
+import {createCrmQueueHttpHandler} from './commercial-crm-queue-http-handler.mjs';
+
+type Pilot={key:string;sourceId:string};
+export function createCommercialCrmReceiver({app,enabled,privacyVerified,transportVerified,sourceEvidenceVerified,pilot}:{app:App;enabled:boolean;privacyVerified:boolean;transportVerified:boolean;sourceEvidenceVerified:boolean;pilot?:Pilot}){
+ // Owner-authorized synthetic-only pilot is separate from global privacy/source verification.
+ // Invalid configured scope must fail closed; no unscoped fallback.
+ if(pilot!==undefined&&(!/^DEV-[1-9][0-9]{0,19}$/.test(pilot.key)||! /^[A-Za-z0-9]{20}$/.test(pilot.sourceId)))throw Error('CRM_PILOT_SCOPE_INVALID');
+ const scoped=pilot!==undefined;
+ const scope=pilot?Object.freeze({...pilot,reference:describeCommercialCase({collection:'marketing_leads',id:pilot.sourceId,kind:'lead'}).reference}):undefined;
+ const privacyAllowed=privacyVerified===true||scoped;
+ const sourceAllowed=sourceEvidenceVerified===true||scoped;
+ // The server caller must verify actual privacy, source and storage preconditions.
+ // The approved design alone is not a runtime verification.
+ if(enabled!==true||!privacyAllowed||transportVerified!==true||
+    process.env.VERCEL!=='1'||process.env.VERCEL_ENV!=='production'||
+    process.env.CRM_RECEIVER_AUTH_ENABLED!=='true'||process.env.JIRA_INTEGRATION_ENABLED!=='true'||
+    process.env.FIRESTORE_EMULATOR_HOST!==undefined||process.env.FIREBASE_AUTH_EMULATOR_HOST!==undefined||
+    app?.options.projectId!=='nixinx-bt'||!sourceAllowed)throw Error('CRM_RECEIVER_UNAVAILABLE');
+ const originalPolicy=createCommercialOriginalSourcePolicy({app,sourceEvidenceVerified:sourceAllowed});
+ const authorizeOriginalSource:Parameters<typeof createCommercialCrmAuthorization>[0]['authorizeOriginalSource']=async input=>{
+  if(scope&&(input.key!==scope.key||input.source.collection!=='marketing_leads'||input.source.kind!=='lead'||input.source.id!==scope.sourceId||input.data.qaFixture!==scope.sourceId||input.data.jiraCase?.reference!==scope.reference))return false;
+  return originalPolicy(input);
+ };
+ const auth=createCommercialCrmAuthorization({enabled,privacyVerified:privacyAllowed,authorizeOriginalSource});
+ const store=createCrmTransportStore({app,approved:transportVerified});
+ return async (request:Request)=>{
+  const requestAuth=auth.beginRequest();
+  const shared={app,getJiraConfig:getCommercialJiraConfig};
+  const resolveAuthorizedBinding=createCommercialBindingResolver({...shared,authorizeSource:requestAuth.authorizeQueueSource});
+  const readCase=createCommercialCaseReader({...shared,enabled,privacyVerified:privacyAllowed,authorizeCaseRead:requestAuth.authorizeCaseRead,authorizeTransitionRead:requestAuth.authorizeTransitionRead});
+  const handler=createCrmQueueHttpHandler({enabled,privacyVerified:privacyAllowed,deps:{
+   ...requestAuth,...store,getJiraConfig:getCommercialJiraConfig,
+   readQueue:(config,token)=>readCommercialQueue(config,token,fetch,scope?.key),
+   resolveAuthorizedBinding:input=>scope&&(input.key!==scope.key||input.reference!==scope.reference||input.category!=='lead')?Promise.resolve(false):resolveAuthorizedBinding(input),
+   readCase:input=>scope&&input.key!==scope.key?Promise.resolve({status:'DENIED'}):readCase(input)
+  }});
+  return handler(request);
+ };
+}
