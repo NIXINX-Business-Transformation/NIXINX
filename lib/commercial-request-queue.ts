@@ -95,3 +95,34 @@ export async function readCommercialCaseDetail(config:Config,binding:Readonly<{k
  if(row.id!==binding.issueId||row.key!==binding.key||project.key!=='DEV'||project.id!=='10000'||type.id!=='10001'||String(request.id)!=='1'||String(request.serviceDeskId)!=='1'||String(request.issueTypeId)!=='10001'||fields.summary!=='NIXINX '+binding.category+' '+binding.reference||typeof status.id!=='string'||!/^\d{1,20}$/.test(status.id)||typeof fields.updated!=='string'||fields.updated.length>64||!Number.isFinite(Date.parse(fields.updated)))throw Error('JIRA_INVALID_RESPONSE');
  return Object.freeze({key:binding.key,category:binding.category,state:queueState('DEV',status.id),updated:new Date(fields.updated).toISOString()});
 }
+
+
+// Unmounted candidate only. The caller must independently authorize the write
+// operation and current original source; a read grant is never a write grant.
+// Jira remains the workflow authority. No automatic retry after a POST.
+type TransitionBinding=Parameters<typeof readCommercialCaseDetail>[1];
+type TransitionIntent=Readonly<{transitionId:string;expectedState:QueueState;expectedUpdated:string}>;
+type TransitionResult={status:'APPLIED';record:Awaited<ReturnType<typeof readCommercialCaseDetail>>}|{status:'DENIED'|'STALE'|'UNAVAILABLE'|'REVIEW'};
+export async function executeCommercialTransitionCandidate(config:Config,binding:TransitionBinding,intent:TransitionIntent,authorizeWrite:()=>Promise<boolean>,send:typeof fetch=fetch):Promise<TransitionResult>{
+ let submitted=false;
+ try{
+  validateConfig(config);
+  if(typeof authorizeWrite!=='function'||!intent||typeof intent.transitionId!=='string'||! /^[1-9][0-9]{0,19}$/.test(intent.transitionId)||!['OPEN','IN_PROGRESS','WAITING','ESCALATED','DONE'].includes(intent.expectedState)||typeof intent.expectedUpdated!=='string'||!Number.isFinite(Date.parse(intent.expectedUpdated)))return {status:'DENIED'};
+  if(await authorizeWrite()!==true)return {status:'DENIED'};
+  const record=await readCommercialCaseDetail(config,binding,send);
+  if(record.state!==intent.expectedState||record.updated!==intent.expectedUpdated)return {status:'STALE'};
+  const transitions=await readCommercialTransitionsById(config,binding.issueId,send);
+  const selected=transitions.find(row=>row.id===intent.transitionId);
+  // First increment only: no screen, no required input, no unknown target.
+  // Closing with required resolution is a separate workflow-specific increment.
+  if(!selected||selected.hasScreen||selected.requiredFields.length||selected.targetState==='UNKNOWN'||selected.targetState===record.state)return {status:'DENIED'};
+  const current=await readCommercialCaseDetail(config,binding,send);
+  if(current.state!==record.state||current.updated!==record.updated)return {status:'STALE'};
+  if(await authorizeWrite()!==true)return {status:'DENIED'};
+  submitted=true;
+  const response=await send(site+'/rest/api/3/issue/'+encodeURIComponent(binding.issueId)+'/transitions',{method:'POST',headers:{Authorization:config.authorization,Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({transition:{id:selected.id}}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
+  if(response.status!==204)return {status:'REVIEW'};
+  const after=await readCommercialCaseDetail(config,binding,send);
+  return after.state===selected.targetState&&after.updated!==current.updated?{status:'APPLIED',record:after}:{status:'REVIEW'};
+ }catch{return {status:submitted?'REVIEW':'UNAVAILABLE'};}
+}

@@ -45,3 +45,39 @@ test('pilot queries exact issue only, denies cursor, injection and unexpected Ji
  await assert.rejects(readCommercialQueue(cfg,undefined,async()=>json({issues:[issue],isLast:true}),'DEV-2'),/JIRA_INVALID_PILOT_SCOPE/);
  await assert.rejects(readCommercialQueue(cfg,undefined,async()=>{throw Error('must not call');},'DEV-1 OR project=OTHER'),/JIRA_INVALID_PILOT_SCOPE/);
 });
+
+
+const {executeCommercialTransitionCandidate:execute}=m.exports;
+const start={id:'11',name:'Comenzar',to:{id:'3'},hasScreen:false,isAvailable:true,fields:{}};
+const intent={transitionId:'11',expectedState:'OPEN',expectedUpdated:issue.fields.updated};
+const changed={...detail,fields:{...detail.fields,status:{id:'3',name:'En curso'},updated:'2026-11-28T20:01:00.000Z'}};
+test('unmounted transition candidate writes one exact authorized screen-free transition and verifies Jira readback',async()=>{
+ const calls=[];let approvals=0;
+ const v=await execute(cfg,binding,intent,async()=>{approvals++;return true},async(url,opt)=>{
+  calls.push(opt.method);
+  if(calls.length===2)return json({transitions:[start]});
+  if(opt.method==='POST'){
+   assert.match(url,/\/issue\/123\/transitions$/);assert.deepEqual(JSON.parse(opt.body),{transition:{id:'11'}});assert.equal(approvals,2);return new Response(null,{status:204});
+  }
+  return json(calls.length===5?changed:detail);
+ });
+ assert.deepEqual(calls,['GET','GET','GET','POST','GET']);assert.equal(v.status,'APPLIED');assert.equal(v.record.state,'IN_PROGRESS');
+});
+test('write denial, stale detail, unavailable or screened transition produce no Jira mutation',async()=>{
+ let calls=0;assert.equal((await execute(cfg,binding,intent,async()=>false,async()=>{calls++;throw Error('unexpected')})).status,'DENIED');assert.equal(calls,0);
+ for(const rows of [[],[complete],[{...start,isAvailable:false}],[{...start,to:{id:'999'}}]]){
+  calls=0;assert.equal((await execute(cfg,binding,intent,async()=>true,async(_u,o)=>{assert.equal(o.method,'GET');return json(++calls===1?detail:{transitions:rows});})).status,'DENIED');assert.equal(calls,2);
+ }
+ calls=0;assert.equal((await execute(cfg,binding,intent,async()=>true,async()=>{calls++;return json(changed)})).status,'STALE');assert.equal(calls,1);
+ let approvals=0;calls=0;assert.equal((await execute(cfg,binding,intent,async()=>++approvals===1,async(_u,o)=>{assert.equal(o.method,'GET');return json(++calls===2?{transitions:[start]}:detail)})).status,'DENIED');assert.equal(calls,3);
+});
+test('ambiguous POST or readback never retries a transition',async()=>{
+ for(const scenario of ['timeout','http','unchanged']){
+  let writes=0,calls=0;
+  const v=await execute(cfg,binding,intent,async()=>true,async(_u,o)=>{
+   calls++;if(calls===2)return json({transitions:[start]});
+   if(o.method==='POST'){writes++;if(scenario==='timeout')throw Error('ambiguous');return new Response(null,{status:scenario==='http'?500:204});}
+   return json(detail);
+  });assert.equal(v.status,'REVIEW');assert.equal(writes,1);
+ }
+});
