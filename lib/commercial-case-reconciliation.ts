@@ -29,7 +29,39 @@ export async function findCommercialCaseEvidence(config:Config,source:Source,sen
   if(!jsm.ok){console.warn('[CRM_PILOT] RECONCILIATION_JSM_HTTP',jsm.status);return review();}
   const actual=obj(await jsm.json());
   if(!actual||actual.issueKey!==row.key||String(actual.issueId)!==row.id){console.warn('[CRM_PILOT] RECONCILIATION_JSM_ID_REJECTED');return review();}
-  if(!matchesCommercialRequestMetadata(actual)){console.warn('[CRM_PILOT] RECONCILIATION_JSM_TYPE_REJECTED');return review();}
+  if(!matchesCommercialRequestMetadata(actual)){
+   // Do not infer type from the Jira issue type or accept conflicting values.
+   // If the point response omits metadata, obtain a second positive JSM
+   // representation, bounded by the already verified exact source reference.
+   const valid=(v:unknown)=>v==='1'||v===1;
+   const missing=(flat:string,nested:string)=>actual[flat]===undefined&&actual[nested]===undefined;
+   const consistent=(flat:string,nested:string)=>{
+    const v=actual[flat],n=actual[nested];
+    return (v===undefined||valid(v))&&(n===undefined||valid(obj(n)?.id));
+   };
+   const deskMissing=missing('serviceDeskId','serviceDesk'),typeMissing=missing('requestTypeId','requestType');
+   if(!consistent('serviceDeskId','serviceDesk')||!consistent('requestTypeId','requestType')||(!deskMissing&&!typeMissing)){
+    console.warn('[CRM_PILOT] RECONCILIATION_JSM_METADATA_CONFLICT');return review();
+   }
+   // This recovery is restricted to the configured synthetic pilot; no new
+   // general-purpose search surface, and no fallback on explicit mismatch.
+   const pilot=process.env.CRM_PILOT_CASE;
+   if(source.collection!=='marketing_leads'||source.kind!=='lead'||pilot!==row.key+':'+source.id){
+    console.warn('[CRM_PILOT] RECONCILIATION_JSM_METADATA_MISSING');return review();
+   }
+   const query=new URLSearchParams({serviceDeskId:'1',requestTypeId:'1',searchTerm:expected.reference,start:'0',limit:'2'});
+   const extra=await send(base+'/rest/servicedeskapi/request?'+query,{method:'GET',headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
+   if(!extra.ok){console.warn('[CRM_PILOT] RECONCILIATION_JSM_FILTER_HTTP',extra.status);return review();}
+   const result=obj(await extra.json());
+   if(!result||result.isLastPage!==true||result.start!==0||result.size!==1||!Array.isArray(result.values)||result.values.length!==1){
+    console.warn('[CRM_PILOT] RECONCILIATION_JSM_FILTER_NOT_UNIQUE');return review();
+   }
+   const candidate=obj(result.values[0]);
+   if(!candidate||candidate.issueKey!==row.key||String(candidate.issueId)!==row.id||!matchesCommercialRequestMetadata(candidate)){
+    console.warn('[CRM_PILOT] RECONCILIATION_JSM_FILTER_EVIDENCE_REJECTED');return review();
+   }
+   console.info('[CRM_PILOT] RECONCILIATION_JSM_FILTER_VERIFIED');
+  }
   return {status:'CANDIDATE',issueKey:row.key,issueId:row.id,reference:expected.reference};
  }catch{console.warn('[CRM_PILOT] RECONCILIATION_FAILED');return review();}
 }
