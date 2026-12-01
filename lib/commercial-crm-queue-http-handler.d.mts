@@ -11,4 +11,4 @@ type Deps=ReturnType<ReturnType<typeof createCommercialCrmAuthorization>['beginR
  authorizeTransitionWrite?:(intent:PilotTransitionIntent)=>Promise<boolean>;
  executeTransition?:ReturnType<typeof createCommercialPilotTransitionWriter>;
 };
-export function createCrmQueueHttpHandler(options:{enabled:boolean;privacyVerified:boolean;deps:Deps}):(request:Request)=>Promise<Response>;
+export function createCrmQueueHttpHandler(options:{enabled:boolean;privacyVerified:boolean;deps:Deps;pilotWorkspaceKey?:string}):(request:Request)=>Promise<Response>;
