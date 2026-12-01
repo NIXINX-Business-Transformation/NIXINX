@@ -166,3 +166,20 @@ test('stage plan preserves other labels and the Jira workflow and requires the e
  }
  assert.throws(() => mapping.plan({...change, labels:['nixinx-crm-stage-unmapped']}), /UNAVAILABLE/);
 });
+
+
+test('stage readback requires the expected Jira issue id and a single mapped target', () => {
+ const mapping = createCommercialStageMapping(fixtureStageLabels);
+ const issue = {id:'10001', fields:{labels:['regional',fixtureStageLabels.contact]}};
+ const expected = {issueId:'10001', target:'contact', issue};
+ assert.equal(mapping.matchesReadback(expected), true);
+ for (const patch of [{issueId:'10002'}, {target:'client'}, {target:null}, {issue:null}]) {
+  assert.equal(mapping.matchesReadback({...expected, ...patch}), false);
+ }
+ for (const labels of [[], ['regional'], [fixtureStageLabels.prospect]]) {
+  assert.equal(mapping.matchesReadback({...expected, issue:{...issue, fields:{labels}}}), false);
+ }
+ for (const labels of [null, [fixtureStageLabels.contact, fixtureStageLabels.prospect]]) {
+  assert.throws(() => mapping.matchesReadback({...expected, issue:{...issue, fields:{labels}}}), /UNAVAILABLE/);
+ }
+});
