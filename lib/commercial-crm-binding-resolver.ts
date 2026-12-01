@@ -60,7 +60,12 @@ function createResolver({app,authorizeSource,getJiraConfig,parallelPilotRead=fal
   const lookup=async(field:string,value:string)=> (await Promise.all(collections.map(collection=>db.collection(collection).where(field,'==',value).limit(2).get().then(s=>s.docs.map(doc=>({collection,doc})))))).flat();
   // For a detail request the caller supplies only a key; derive category and
   // reference from the original source rather than trusting client input.
-  const [keys,initialRefs]=await timedRead('SOURCE_KEY_LOOKUP',()=>Promise.all([lookup('jiraCase.issueKey',key),keyOnly?Promise.resolve(null):lookup('jiraCase.reference',reference!)]));
+  // For the already verified exact synthetic scope in THIS request, the
+  // canonical reference is known. Start both independent uniqueness checks
+  // together; still derive the source again from the fresh key result.
+  const priorReference=keyOnly&&parallelPilotRead&&pilotReadEvidence?.verified?.identity===identity&&pilotReadEvidence.scope.key===key&&pilotReadEvidence.verified.binding.key===key&&pilotReadEvidence.verified.binding.reference===pilotReadEvidence.scope.reference?pilotReadEvidence.scope.reference:undefined;
+  const lookupReference=keyOnly?priorReference:reference;
+  const [keys,initialRefs]=await timedRead('SOURCE_KEY_LOOKUP',()=>Promise.all([lookup('jiraCase.issueKey',key),lookupReference===undefined?Promise.resolve(null):lookup('jiraCase.reference',lookupReference)]));
   if(keys.length!==1){console.warn('[CRM_PILOT] SOURCE_KEY_NOT_UNIQUE');return null;}
   const {collection,doc}=keys[0];
   if(keyOnly){
@@ -71,7 +76,7 @@ function createResolver({app,authorizeSource,getJiraConfig,parallelPilotRead=fal
    if(!candidate)return null;
    try{reference=describeCommercialCase(candidate).reference;}catch{return null;}
   }
-  if(!category||typeof reference!=='string'||!referencePattern.test(reference))return null;
+  if(!category||typeof reference!=='string'||!referencePattern.test(reference)||(priorReference!==undefined&&priorReference!==reference))return null;
   const refs=initialRefs??await timedRead('SOURCE_REFERENCE_LOOKUP',()=>lookup('jiraCase.reference',reference!));
   if(refs.length!==1||refs[0].collection!==collection||refs[0].doc.id!==doc.id){console.warn('[CRM_PILOT] SOURCE_REFERENCE_NOT_UNIQUE');return null;}
   const source=sourceFor(collection,doc.id,category);

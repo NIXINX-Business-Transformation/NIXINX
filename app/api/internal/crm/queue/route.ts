@@ -20,9 +20,11 @@ export async function POST(request:Request){
  }
  if(request.url!=='https://nixinx.com/api/internal/crm/queue'){console.warn('[CRM_PILOT] RECEIVER_URL_MISMATCH');return unavailable();}
  try{
+  const initStarted=performance.now(),alreadyInitialized=!!cached;
   const app=getLeadApp();
   if(!app){console.warn('[CRM_PILOT] ORIGINAL_APP_UNAVAILABLE');return unavailable();}
   cached??=createCommercialCrmReceiver({app,enabled:true,privacyVerified:false,sourceEvidenceVerified:false,transportVerified:true,pilot:{key:match[1],sourceId:match[2]},authorizePilotWrite:async()=>isApprovedPilotWriteScope(process.env.CRM_PILOT_CASE)});
+  console.info('[CRM_TIMING]',alreadyInitialized?'RECEIVER_INIT_REUSE':'RECEIVER_INIT_NEW',Math.round(performance.now()-initStarted));
   const response=await cached(request);
   console.info('[CRM_PILOT] RECEIVER_RESULT',response.status);
   return response;
