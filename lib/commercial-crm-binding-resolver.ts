@@ -19,6 +19,11 @@ type Options={
  getJiraConfig:()=>Promise<Config>;
  parallelPilotRead?:boolean;
 };
+// Monotonic phase timing; values are never customer data.
+async function timedRead<T>(phase:string,task:()=>Promise<T>):Promise<T>{
+ const started=performance.now();
+ try{return await task();}finally{console.info('[CRM_TIMING]',phase,Math.round(performance.now()-started));}
+}
 const keyPattern=/^DEV-[1-9][0-9]{0,19}$/;
 const issueIdPattern=/^[1-9][0-9]{0,19}$/;
 const referencePattern=/^NXCASE-V1-[a-f0-9]{64}$/;
@@ -48,7 +53,7 @@ function createResolver({app,authorizeSource,getJiraConfig,parallelPilotRead=fal
   const lookup=async(field:string,value:string)=> (await Promise.all(collections.map(collection=>db.collection(collection).where(field,'==',value).limit(2).get().then(s=>s.docs.map(doc=>({collection,doc})))))).flat();
   // For a detail request the caller supplies only a key; derive category and
   // reference from the original source rather than trusting client input.
-  const [keys,initialRefs]=await Promise.all([lookup('jiraCase.issueKey',key),keyOnly?Promise.resolve(null):lookup('jiraCase.reference',reference!)]);
+  const [keys,initialRefs]=await timedRead('SOURCE_KEY_LOOKUP',()=>Promise.all([lookup('jiraCase.issueKey',key),keyOnly?Promise.resolve(null):lookup('jiraCase.reference',reference!)]));
   if(keys.length!==1){console.warn('[CRM_PILOT] SOURCE_KEY_NOT_UNIQUE');return null;}
   const {collection,doc}=keys[0];
   if(keyOnly){
@@ -60,19 +65,19 @@ function createResolver({app,authorizeSource,getJiraConfig,parallelPilotRead=fal
    try{reference=describeCommercialCase(candidate).reference;}catch{return null;}
   }
   if(!category||typeof reference!=='string'||!referencePattern.test(reference))return null;
-  const refs=initialRefs??await lookup('jiraCase.reference',reference);
+  const refs=initialRefs??await timedRead('SOURCE_REFERENCE_LOOKUP',()=>lookup('jiraCase.reference',reference!));
   if(refs.length!==1||refs[0].collection!==collection||refs[0].doc.id!==doc.id){console.warn('[CRM_PILOT] SOURCE_REFERENCE_NOT_UNIQUE');return null;}
   const source=sourceFor(collection,doc.id,category);
   if(!source){console.warn('[CRM_PILOT] SOURCE_CATEGORY_REJECTED');return null;}
   try{if(describeCommercialCase(source).reference!==reference){console.warn('[CRM_PILOT] SOURCE_REFERENCE_REJECTED');return null;}}catch{console.warn('[CRM_PILOT] SOURCE_REFERENCE_INVALID');return null;}
   // Re-read exact original after candidate lookup; do not return any data.
-  const current=await doc.ref.get();
+  const current=await timedRead('SOURCE_EXACT_READ',()=>doc.ref.get());
   const data=current.data(),b=data?.jiraCase;
   if(!current.exists||!data||!verifyCurrentSource(source,data)||!object(b)||b.schemaVersion!==1||b.status!=='LINKED'||b.reference!==reference||b.category!==category||b.issueKey!==key||typeof b.issueId!=='string'||!issueIdPattern.test(b.issueId)||typeof b.attempt!=='string'||!attemptPattern.test(b.attempt)){console.warn('[CRM_PILOT] SOURCE_BINDING_INVALID');return null;}
-  if(await authorizeSource(identity,source,data)!==true){console.warn('[CRM_PILOT] SOURCE_POLICY_REJECTED');return null;}
+  if(await timedRead('SOURCE_POLICY',()=>authorizeSource(identity,source,data))!==true){console.warn('[CRM_PILOT] SOURCE_POLICY_REJECTED');return null;}
   // Reuse existing read-only Jira reconciliation, including immutable issue ID,
   // project/desk/type evidence. No new Jira query implementation.
-  const evidence=await findCommercialCaseEvidence(await getJiraConfig(),source,fetch,parallelPilotRead);
+  const evidence=await timedRead('JIRA_RECONCILE',async()=>findCommercialCaseEvidence(await getJiraConfig(),source,fetch,parallelPilotRead));
   if(evidence.status==='CANDIDATE'&&evidence.issueKey===key&&evidence.issueId===b.issueId&&evidence.reference===reference)return Object.freeze({key,issueId:b.issueId,reference,category});
   console.warn('[CRM_PILOT] JIRA_EVIDENCE_REJECTED');return null;
  };
@@ -103,10 +108,10 @@ export function createCommercialCaseReader(options:Omit<Options,'authorizeSource
    const binding=await (input.operation==='case.read'?detail:transition)(input);
    if(!binding)return {status:'DENIED'} as const;
    const config=await options.getJiraConfig();
-   const record=await readCommercialCaseDetail(config,binding);
+   const record=await timedRead('JIRA_DETAIL',()=>readCommercialCaseDetail(config,binding));
    if(input.operation==='case.read')return {status:'OK',record} as const;
-   const rows=await readCommercialTransitionsById(config,binding.issueId);
-   const current=await readCommercialCaseDetail(config,binding);
+   const rows=await timedRead('JIRA_TRANSITIONS',()=>readCommercialTransitionsById(config,binding.issueId));
+   const current=await timedRead('JIRA_DETAIL_READBACK',()=>readCommercialCaseDetail(config,binding));
    if(current.state!==record.state||current.updated!==record.updated)return {status:'UNAVAILABLE'} as const;
    // Metadata only, not an executable action. Do not expose arbitrary Jira
    // labels, custom field names or resolution names. Screened/required-field
