@@ -42,6 +42,28 @@ export function createCrmTransportStore({app,approved,clock=()=>Math.floor(Date.
     return true;
    });
   },
+  // One stable synthetic intent, independent of transport request nonces.
+  async reservePilotTransition({identity,reference,expiresAt}:{identity:Identity;reference:string;expiresAt:number}):Promise<boolean>{
+   const ownerHash=owner(identity),t=now();
+   if(!ownerHash||!/^NXCASE-V1-[a-f0-9]{64}$/.test(reference)||!validTime(expiresAt)||expiresAt<=t||expiresAt>t+172800)return false;
+   const ref=collection.doc('pilot-transition-'+digest(['pilot-transition-v1',reference,'11']));
+   return getFirestore(app).runTransaction(async tx=>{
+    const current=await tx.get(ref);
+    if(current.exists||expiresAt<=now())return false;
+    tx.create(ref,{version:1,kind:'pilot-transition',ownerHash,status:'RESERVED',createdAt:Timestamp.fromMillis(t*1000),expiresAt:Timestamp.fromMillis(expiresAt*1000)});
+    return true;
+   });
+  },
+  async finalizePilotTransition({identity,reference,status}:{identity:Identity;reference:string;status:string}):Promise<boolean>{
+   const ownerHash=owner(identity);
+   if(!ownerHash||!/^NXCASE-V1-[a-f0-9]{64}$/.test(reference)||!['APPLIED','REVIEW','DENIED','STALE','UNAVAILABLE'].includes(status))return false;
+   const ref=collection.doc('pilot-transition-'+digest(['pilot-transition-v1',reference,'11']));
+   return getFirestore(app).runTransaction(async tx=>{
+    const current=await tx.get(ref),row=current.data();
+    if(!current.exists||row?.version!==1||row.kind!=='pilot-transition'||row.ownerHash!==ownerHash||row.status!=='RESERVED')return false;
+    tx.update(ref,{status,finishedAt:Timestamp.fromMillis(now()*1000)});return true;
+   });
+  },
   async issueCursor({identity,upstreamToken}:IssueInput):Promise<string>{
    const ownerHash=owner(identity);
    if(!ownerHash||!validUpstream(upstreamToken))throw Error('CRM_INVALID_CURSOR');

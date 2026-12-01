@@ -1,5 +1,6 @@
 // Owner-authorized synthetic-only pilot. No unscoped production route.
 import {getLeadApp} from '../../../../../lib/firebase-admin';
+import {isApprovedPilotWriteScope} from '../../../../../lib/crm-protocol/pilot-write-policy.mjs';
 import {createCommercialCrmReceiver} from '../../../../../lib/commercial-crm-receiver';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -21,7 +22,7 @@ export async function POST(request:Request){
  try{
   const app=getLeadApp();
   if(!app){console.warn('[CRM_PILOT] ORIGINAL_APP_UNAVAILABLE');return unavailable();}
-  cached??=createCommercialCrmReceiver({app,enabled:true,privacyVerified:false,sourceEvidenceVerified:false,transportVerified:true,pilot:{key:match[1],sourceId:match[2]}});
+  cached??=createCommercialCrmReceiver({app,enabled:true,privacyVerified:false,sourceEvidenceVerified:false,transportVerified:true,pilot:{key:match[1],sourceId:match[2]},authorizePilotWrite:async()=>isApprovedPilotWriteScope(process.env.CRM_PILOT_CASE)});
   const response=await cached(request);
   console.info('[CRM_PILOT] RECEIVER_RESULT',response.status);
   return response;

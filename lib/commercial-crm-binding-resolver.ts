@@ -153,7 +153,7 @@ export function createCommercialOriginalSourcePolicy({app,sourceEvidenceVerified
 
 // Candidate only; the current production route supplies no write approval.
 export type PilotTransitionIntent=Readonly<{identity:Identity;key:string;operation:'case.transition.execute';transitionId:string;expectedState:import('./commercial-request-queue').QueueState;expectedUpdated:string}>;
-type PilotTransitionOptions=Omit<Options,'authorizeSource'>&{pilot:Readonly<{key:string;sourceId:string;reference:string}>;authorizeCaseRead:Options['authorizeSource'];authorizeTransitionRead:Options['authorizeSource'];authorizePilotWrite:(intent:PilotTransitionIntent)=>Promise<boolean>};
+type PilotTransitionOptions=Omit<Options,'authorizeSource'>&{pilot:Readonly<{key:string;sourceId:string;reference:string}>;authorizeCaseRead:Options['authorizeSource'];authorizeTransitionRead:Options['authorizeSource'];authorizePilotWrite:(intent:PilotTransitionIntent)=>Promise<boolean>;reservePilotWrite:(intent:PilotTransitionIntent)=>Promise<boolean>;finalizePilotWrite:(intent:PilotTransitionIntent,status:string)=>Promise<boolean>};
 export function createCommercialPilotTransitionWriter(options:PilotTransitionOptions){
  const {pilot,app,authorizePilotWrite}=options;
  const scoped=(source:Source,data:Readonly<FirebaseFirestore.DocumentData>)=>source.collection==='marketing_leads'&&source.kind==='lead'&&source.id===pilot.sourceId&&data.qaFixture===pilot.sourceId&&data.jiraCase?.reference===pilot.reference&&data.jiraCase?.issueKey===pilot.key;
@@ -172,7 +172,12 @@ export function createCommercialPilotTransitionWriter(options:PilotTransitionOpt
     const data=snap.data(),b=data?.jiraCase;
     return !!(snap.exists&&data&&verifyCurrentSource(source,data)&&object(b)&&b.schemaVersion===1&&b.status==='LINKED'&&b.category==='lead'&&b.issueKey===binding.key&&b.issueId===binding.issueId&&b.reference===binding.reference&&typeof b.attempt==='string'&&attemptPattern.test(b.attempt)&&await sourcePolicy(intent.identity,source,data));
    };
-   return await executeCommercialTransitionCandidate(await options.getJiraConfig(),binding,{transitionId:intent.transitionId,expectedState:intent.expectedState,expectedUpdated:intent.expectedUpdated,expectedTargetState:'IN_PROGRESS'},reauthorize);
+   let reserved=false;
+   const result=await executeCommercialTransitionCandidate(await options.getJiraConfig(),binding,{transitionId:intent.transitionId,expectedState:intent.expectedState,expectedUpdated:intent.expectedUpdated,expectedTargetState:'IN_PROGRESS'},reauthorize,fetch,async()=>{
+    reserved=await options.reservePilotWrite(intent);return reserved;
+   });
+   if(reserved){try{if(await options.finalizePilotWrite(intent,result.status)!==true)return {status:'REVIEW'} as const;}catch{return {status:'REVIEW'} as const;}}
+   return result;
   }catch{return {status:'UNAVAILABLE'} as const;}
  };
 }

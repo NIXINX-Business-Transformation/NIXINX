@@ -103,7 +103,7 @@ export async function readCommercialCaseDetail(config:Config,binding:Readonly<{k
 type TransitionBinding=Parameters<typeof readCommercialCaseDetail>[1];
 type TransitionIntent=Readonly<{transitionId:string;expectedState:QueueState;expectedUpdated:string;expectedTargetState?:QueueState}>;
 type TransitionResult={status:'APPLIED';record:Awaited<ReturnType<typeof readCommercialCaseDetail>>}|{status:'DENIED'|'STALE'|'UNAVAILABLE'|'REVIEW'};
-export async function executeCommercialTransitionCandidate(config:Config,binding:TransitionBinding,intent:TransitionIntent,authorizeWrite:()=>Promise<boolean>,send:typeof fetch=fetch):Promise<TransitionResult>{
+export async function executeCommercialTransitionCandidate(config:Config,binding:TransitionBinding,intent:TransitionIntent,authorizeWrite:()=>Promise<boolean>,send:typeof fetch=fetch,reserveWrite?:()=>Promise<boolean>):Promise<TransitionResult>{
  let submitted=false;
  try{
   validateConfig(config);
@@ -119,6 +119,7 @@ export async function executeCommercialTransitionCandidate(config:Config,binding
   const current=await readCommercialCaseDetail(config,binding,send);
   if(current.state!==record.state||current.updated!==record.updated)return {status:'STALE'};
   if(await authorizeWrite()!==true)return {status:'DENIED'};
+  if(reserveWrite&&await reserveWrite()!==true)return {status:'REVIEW'};
   submitted=true;
   const response=await send(site+'/rest/api/3/issue/'+encodeURIComponent(binding.issueId)+'/transitions',{method:'POST',headers:{Authorization:config.authorization,Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({transition:{id:selected.id}}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
   if(response.status!==204)return {status:'REVIEW'};

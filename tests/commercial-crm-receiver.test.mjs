@@ -26,6 +26,7 @@ function fixture(){
  './commercial-crm-binding-resolver':{createCommercialOriginalSourcePolicy(o){assert.equal(o.app,app);assert.equal(o.sourceEvidenceVerified,true);return async()=>state.allow;},createCommercialBindingResolver(o){return async({identity:i})=>o.authorizeSource(i,source,data);},createCommercialCaseReader(o){return async({identity:i,operation})=>{if(!await o.authorizeCaseRead(i,source,data)||operation==='case.transitions.read'&&!await o.authorizeTransitionRead(i,source,data))return {status:'DENIED'};calls.push('detail');return {status:'OK',record:{key:row.key,category:'lead',state:'OPEN',updated:row.updated},...(operation==='case.transitions.read'?{transitions:[]}:{})};};}},
  './commercial-jira-oauth':{getCommercialJiraConfig:async()=>{calls.push('jiraConfig');return {fixture:true};}},
  './commercial-request-queue':{readCommercialQueue:async(_c,_t,_s,key)=>{if(key)calls.push('scope:'+key);calls.push('queue');return {items:[row]};}},
+ './crm-protocol/pilot-write-policy.mjs':{canExecuteApprovedPilotWrite:()=>false,PILOT_WRITE_EXPIRES:1796169600000},
  './commercial-crm-queue-http-handler.mjs':{createCrmQueueHttpHandler}};
  const m={exports:{}};new Function('module','exports','require','process',src)(m,m.exports,k=>deps[k]??require(k),{env});
  const opts={app,enabled:true,privacyVerified:true,transportVerified:true,sourceEvidenceVerified:true};

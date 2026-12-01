@@ -83,3 +83,5 @@ test('ambiguous POST or readback never retries a transition',async()=>{
 });
 
  test('pilot expected target checked before POST',async()=>{let calls=0;const v=await execute(cfg,binding,{...intent,expectedTargetState:'DONE'},async()=>true,async(_u,o)=>{assert.equal(o.method,'GET');return json(++calls===1?detail:{transitions:[start]});});assert.equal(v.status,'DENIED');assert.equal(calls,2);});
+
+ test('stable reservation failure prevents POST even with fresh metadata and authorization',async()=>{let calls=0,reservations=0;const v=await execute(cfg,binding,intent,async()=>true,async(_u,o)=>{assert.equal(o.method,'GET');return json(++calls===2?{transitions:[start]}:detail)},async()=>{reservations++;return false});assert.equal(v.status,'REVIEW');assert.equal(calls,3);assert.equal(reservations,1);});
