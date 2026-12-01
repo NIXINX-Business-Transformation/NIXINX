@@ -11,14 +11,14 @@ const {createCrmTransportStore}=m.exports;
 const identity={projectId:'nixinx-crm',uid:'fixture',issuer:'https://accounts.google.com',subject:'1234'};
 const nonce={workloadSubject:'111101632702108899366',requestId:'12345678-1234-4123-8123-123456789abc',expiresAt:1066};
 function fixture(){
- let time=1000,tail=Promise.resolve();
+ let time=1000,tail=Promise.resolve(),transactions=0,reads=0,creates=0,createHook=undefined;
  const records=new Map();
  const snap=id=>({exists:records.has(id),data:()=>records.get(id)});
  const create=(id,data)=>{if(records.has(id))throw Error('exists');records.set(id,data)};
- const db={collection:name=>{assert.equal(name,'commercial_crm_transport_state');return {doc:id=>({id,get:async()=>snap(id),create:async data=>create(id,data)})}},runTransaction(fn){const p=tail.then(()=>fn({get:async ref=>snap(ref.id),create:(ref,data)=>create(ref.id,data),update:(ref,data)=>records.set(ref.id,{...records.get(ref.id),...data})}));tail=p.catch(()=>{});return p;}};
+ const db={collection:name=>{assert.equal(name,'commercial_crm_transport_state');return {doc:id=>({id,get:async()=>{reads++;return snap(id)},create:async data=>{creates++;create(id,data);if(createHook)await createHook()}})}},runTransaction(fn){transactions++;const p=tail.then(()=>fn({get:async ref=>snap(ref.id),create:(ref,data)=>create(ref.id,data),update:(ref,data)=>records.set(ref.id,{...records.get(ref.id),...data})}));tail=p.catch(()=>{});return p;}};
  const app={options:{projectId:'nixinx-bt'},db};
  const opts={app,approved:true,clock:()=>time};
- return {app,opts,records,store:createCrmTransportStore(opts),setTime:t=>{time=t}};
+ return {app,opts,records,store:createCrmTransportStore(opts),setTime:t=>{time=t},setCreateHook:hook=>{createHook=hook},counts:()=>({transactions,reads,creates})};
 }
 test('explicit configuration and correct database required',()=>{
  const f=fixture();assert.throws(()=>createCrmTransportStore({...f.opts,approved:false}));assert.throws(()=>createCrmTransportStore({...f.opts,app:{...f.app,options:{projectId:'other'}}}));
@@ -26,6 +26,7 @@ test('explicit configuration and correct database required',()=>{
 test('atomic reservation across instances and bounded expiration, no raw proof persisted',async()=>{
  const f=fixture(),other=createCrmTransportStore(f.opts);
  assert.deepEqual(await Promise.all([f.store.reserveOnce(nonce),other.reserveOnce(nonce)]),[true,false]);
+ assert.deepEqual(f.counts(),{transactions:0,reads:0,creates:2});
  assert.equal(await f.store.reserveOnce({...nonce,workloadSubject:'other'}),false);
  assert.equal(await f.store.reserveOnce({...nonce,expiresAt:1073}),false);
  assert.equal(f.records.size,1);assert.deepEqual(Object.keys([...f.records.values()][0]).sort(),['expiresAt','kind','version']);
@@ -71,4 +72,15 @@ test('closure requires prior APPLIED intent of same operator and reserves separa
  assert.equal(f.records.size,2);assert.equal(await f.store.finalizePilotTransition({...close,status:'APPLIED'}),true);
  assert.equal(await f.store.finalizePilotTransition({...close,status:'REVIEW'}),false);
  assert.equal(await f.store.reservePilotTransition({...input,transitionId:'31'}),false);
+});
+
+
+test('nonce create denies delayed expiry and uncertain commit without releasing consumed reservation',async()=>{
+ const f=fixture();f.setCreateHook(async()=>{f.setTime(1066)});
+ assert.equal(await f.store.reserveOnce(nonce),false);assert.equal(f.records.size,1);
+ assert.equal(await f.store.reserveOnce(nonce),false);assert.deepEqual(f.counts(),{transactions:0,reads:0,creates:1});
+ const uncertain=fixture();uncertain.setCreateHook(async()=>{throw Error('ambiguous commit')});
+ assert.equal(await uncertain.store.reserveOnce(nonce),false);assert.equal(uncertain.records.size,1);
+ uncertain.setCreateHook(undefined);assert.equal(await uncertain.store.reserveOnce(nonce),false);assert.equal(uncertain.records.size,1);
+ assert.deepEqual(uncertain.counts(),{transactions:0,reads:0,creates:2});
 });
