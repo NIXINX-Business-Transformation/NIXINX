@@ -43,21 +43,29 @@ export function createCrmTransportStore({app,approved,clock=()=>Math.floor(Date.
    });
   },
   // One stable synthetic intent, independent of transport request nonces.
-  async reservePilotTransition({identity,reference,expiresAt}:{identity:Identity;reference:string;expiresAt:number}):Promise<boolean>{
+  async reservePilotTransition({identity,reference,expiresAt,transitionId='11'}:{identity:Identity;reference:string;expiresAt:number;transitionId?:string}):Promise<boolean>{
    const ownerHash=owner(identity),t=now();
-   if(!ownerHash||!/^NXCASE-V1-[a-f0-9]{64}$/.test(reference)||!validTime(expiresAt)||expiresAt<=t||expiresAt>t+172800)return false;
-   const ref=collection.doc('pilot-transition-'+digest(['pilot-transition-v1',reference,'11']));
-   return getFirestore(app).runTransaction(async tx=>{
+   if(!ownerHash||!['11','21'].includes(transitionId)||!/^NXCASE-V1-[a-f0-9]{64}$/.test(reference)||!validTime(expiresAt)||expiresAt<=t||expiresAt>t+172800)return false;
+   const ref=collection.doc('pilot-transition-'+digest(['pilot-transition-v1',reference,transitionId]));
+   const reserved=await getFirestore(app).runTransaction(async tx=>{
     const current=await tx.get(ref);
     if(current.exists||expiresAt<=now())return false;
+    if(transitionId==='21'){
+     const prior=await tx.get(collection.doc('pilot-transition-'+digest(['pilot-transition-v1',reference,'11'])));
+     const row=prior.data();
+     if(!prior.exists||row?.version!==1||row.kind!=='pilot-transition'||row.ownerHash!==ownerHash||row.status!=='APPLIED'||!(row.finishedAt instanceof Timestamp))return false;
+    }
+    if(expiresAt<=now())return false;
     tx.create(ref,{version:1,kind:'pilot-transition',ownerHash,status:'RESERVED',createdAt:Timestamp.fromMillis(t*1000),expiresAt:Timestamp.fromMillis(expiresAt*1000)});
     return true;
    });
+   if(reserved&&transitionId==='21')console.info('[CRM_PILOT] PRIOR_TRANSITION_APPLIED_VERIFIED');
+   return reserved;
   },
-  async finalizePilotTransition({identity,reference,status}:{identity:Identity;reference:string;status:string}):Promise<boolean>{
+  async finalizePilotTransition({identity,reference,status,transitionId='11'}:{identity:Identity;reference:string;status:string;transitionId?:string}):Promise<boolean>{
    const ownerHash=owner(identity);
-   if(!ownerHash||!/^NXCASE-V1-[a-f0-9]{64}$/.test(reference)||!['APPLIED','REVIEW','DENIED','STALE','UNAVAILABLE'].includes(status))return false;
-   const ref=collection.doc('pilot-transition-'+digest(['pilot-transition-v1',reference,'11']));
+   if(!ownerHash||!['11','21'].includes(transitionId)||!/^NXCASE-V1-[a-f0-9]{64}$/.test(reference)||!['APPLIED','REVIEW','DENIED','STALE','UNAVAILABLE'].includes(status))return false;
+   const ref=collection.doc('pilot-transition-'+digest(['pilot-transition-v1',reference,transitionId]));
    return getFirestore(app).runTransaction(async tx=>{
     const current=await tx.get(ref),row=current.data();
     if(!current.exists||row?.version!==1||row.kind!=='pilot-transition'||row.ownerHash!==ownerHash||row.status!=='RESERVED')return false;

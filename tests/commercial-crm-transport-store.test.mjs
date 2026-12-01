@@ -58,3 +58,17 @@ test('stable pilot reservation is one-shot across instances, records pseudonymou
  assert.equal(f.records.size,1);assert.doesNotMatch(JSON.stringify(row),/fixture|NXCASE|subject/);
  f.setTime(2001);assert.equal(await f.store.reservePilotTransition({...input,expiresAt:2100}),false);
 });
+
+test('closure requires prior APPLIED intent of same operator and reserves separately once',async()=>{
+ const f=fixture(),input={identity,reference:'NXCASE-V1-'+'a'.repeat(64),expiresAt:2000};
+ const close={...input,transitionId:'21'};
+ assert.equal(await f.store.reservePilotTransition(close),false);
+ assert.equal(await f.store.reservePilotTransition(input),true);
+ assert.equal(await f.store.reservePilotTransition(close),false);
+ assert.equal(await f.store.finalizePilotTransition({...input,status:'APPLIED'}),true);
+ assert.equal(await f.store.reservePilotTransition({...close,identity:{...identity,uid:'other'}}),false);
+ assert.deepEqual(await Promise.all([f.store.reservePilotTransition(close),f.store.reservePilotTransition(close)]),[true,false]);
+ assert.equal(f.records.size,2);assert.equal(await f.store.finalizePilotTransition({...close,status:'APPLIED'}),true);
+ assert.equal(await f.store.finalizePilotTransition({...close,status:'REVIEW'}),false);
+ assert.equal(await f.store.reservePilotTransition({...input,transitionId:'31'}),false);
+});
