@@ -85,3 +85,16 @@ test('ambiguous POST or readback never retries a transition',async()=>{
  test('pilot expected target checked before POST',async()=>{let calls=0;const v=await execute(cfg,binding,{...intent,expectedTargetState:'DONE'},async()=>true,async(_u,o)=>{assert.equal(o.method,'GET');return json(++calls===1?detail:{transitions:[start]});});assert.equal(v.status,'DENIED');assert.equal(calls,2);});
 
  test('stable reservation failure prevents POST even with fresh metadata and authorization',async()=>{let calls=0,reservations=0;const v=await execute(cfg,binding,intent,async()=>true,async(_u,o)=>{assert.equal(o.method,'GET');return json(++calls===2?{transitions:[start]}:detail)},async()=>{reservations++;return false});assert.equal(v.status,'REVIEW');assert.equal(calls,3);assert.equal(reservations,1);});
+
+test('authorization is rechecked after durable reservation; expiry or revocation prevents POST without releasing the intent',async()=>{
+ for(const allowed of [false,true]){
+  let calls=0,approvals=0,reservations=0,writes=0,active=true;
+  const v=await execute(cfg,binding,intent,async()=>{approvals++;return active;},async(_u,o)=>{
+   calls++;
+   if(calls===2)return json({transitions:[start]});
+   if(o.method==='POST'){writes++;assert.equal(approvals,3);assert.equal(reservations,1);return new Response(null,{status:204});}
+   return json(writes?changed:detail);
+  },async()=>{reservations++;active=allowed;return true;});
+  assert.equal(v.status,allowed?'APPLIED':'DENIED');assert.equal(writes,allowed?1:0);assert.equal(reservations,1);assert.equal(approvals,3);assert.equal(calls,allowed?5:3);
+ }
+});

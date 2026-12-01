@@ -170,7 +170,7 @@ export function createCommercialPilotTransitionWriter(options:PilotTransitionOpt
     if(await authorizePilotWrite(intent)!==true)return false;
     const snap=await getFirestore(app).collection(source.collection).doc(source.id).get();
     const data=snap.data(),b=data?.jiraCase;
-    return !!(snap.exists&&data&&verifyCurrentSource(source,data)&&object(b)&&b.schemaVersion===1&&b.status==='LINKED'&&b.category==='lead'&&b.issueKey===binding.key&&b.issueId===binding.issueId&&b.reference===binding.reference&&typeof b.attempt==='string'&&attemptPattern.test(b.attempt)&&await sourcePolicy(intent.identity,source,data));
+    return !!(snap.exists&&data&&verifyCurrentSource(source,data)&&object(b)&&b.schemaVersion===1&&b.status==='LINKED'&&b.category==='lead'&&b.issueKey===binding.key&&b.issueId===binding.issueId&&b.reference===binding.reference&&typeof b.attempt==='string'&&attemptPattern.test(b.attempt)&&await sourcePolicy(intent.identity,source,data)&&await authorizePilotWrite(intent)===true);
    };
    let reserved=false;
    const result=await executeCommercialTransitionCandidate(await options.getJiraConfig(),binding,{transitionId:intent.transitionId,expectedState:intent.expectedState,expectedUpdated:intent.expectedUpdated,expectedTargetState:'IN_PROGRESS'},reauthorize,fetch,async()=>{
