@@ -60,3 +60,32 @@ test('requests explicit JSM expansions when default representation omits request
  });
  assert.equal(got.status,'CANDIDATE');assert.equal(calls,2);
 });
+
+
+test('synthetic pilot only: missing point metadata requires unique positive filtered JSM evidence',async()=>{
+ const pilotSource={collection:'marketing_leads',id:'fixture0000000000000',kind:'lead'};
+ const p=intake.describeCommercialCase(pilotSource);
+ const pilotRow={...row,fields:{...row.fields,summary:p.summary}};
+ const saved=process.env.CRM_PILOT_CASE;
+ process.env.CRM_PILOT_CASE='DEV-12:'+pilotSource.id;
+ try{
+  const partial={issueKey:'DEV-12',issueId:'123',serviceDeskId:'1'};
+  const full={...partial,requestTypeId:'1'};
+  const page=values=>({start:0,size:values.length,isLastPage:true,values});
+  let calls=0;
+  const invoke=async(point,filtered)=>{calls=0;return find(cfg,pilotSource,async(url,opt)=>{
+   if(++calls===1)return json({isLast:true,issues:[pilotRow]});
+   if(calls===2)return json(point);
+   const u=new URL(url);assert.equal(opt.method,'GET');assert.equal(opt.body,undefined);
+   assert.equal(u.pathname.endsWith('/rest/servicedeskapi/request'),true);
+   assert.deepEqual(Object.fromEntries(u.searchParams),{serviceDeskId:'1',requestTypeId:'1',searchTerm:p.reference,start:'0',limit:'2'});
+   return json(filtered);
+  });};
+  assert.equal((await invoke(partial,page([full]))).status,'CANDIDATE');assert.equal(calls,3);
+  for(const bad of [page([]),page([full,full]),{...page([full]),isLastPage:false},page([partial]),page([{...full,requestTypeId:'2'}]),page([{...full,issueId:'999'}]),page([{...full,issueKey:'DEV-99'}])]){
+   assert.equal((await invoke(partial,bad)).status,'REVIEW');assert.equal(calls,3);
+  }
+  for(const bad of [{...partial,requestTypeId:'2'},{...partial,requestType:null},{...partial,serviceDeskId:'2'}]){assert.equal((await invoke(bad,page([full]))).status,'REVIEW');assert.equal(calls,2);}
+  delete process.env.CRM_PILOT_CASE;assert.equal((await invoke(partial,page([full]))).status,'REVIEW');assert.equal(calls,2);
+ }finally{if(saved===undefined)delete process.env.CRM_PILOT_CASE;else process.env.CRM_PILOT_CASE=saved;}
+});
