@@ -101,7 +101,7 @@ export async function readCommercialCaseDetail(config:Config,binding:Readonly<{k
 // operation and current original source; a read grant is never a write grant.
 // Jira remains the workflow authority. No automatic retry after a POST.
 type TransitionBinding=Parameters<typeof readCommercialCaseDetail>[1];
-type TransitionIntent=Readonly<{transitionId:string;expectedState:QueueState;expectedUpdated:string}>;
+type TransitionIntent=Readonly<{transitionId:string;expectedState:QueueState;expectedUpdated:string;expectedTargetState?:QueueState}>;
 type TransitionResult={status:'APPLIED';record:Awaited<ReturnType<typeof readCommercialCaseDetail>>}|{status:'DENIED'|'STALE'|'UNAVAILABLE'|'REVIEW'};
 export async function executeCommercialTransitionCandidate(config:Config,binding:TransitionBinding,intent:TransitionIntent,authorizeWrite:()=>Promise<boolean>,send:typeof fetch=fetch):Promise<TransitionResult>{
  let submitted=false;
@@ -115,7 +115,7 @@ export async function executeCommercialTransitionCandidate(config:Config,binding
   const selected=transitions.find(row=>row.id===intent.transitionId);
   // First increment only: no screen, no required input, no unknown target.
   // Closing with required resolution is a separate workflow-specific increment.
-  if(!selected||selected.hasScreen||selected.requiredFields.length||selected.targetState==='UNKNOWN'||selected.targetState===record.state)return {status:'DENIED'};
+  if(!selected||selected.hasScreen||selected.requiredFields.length||selected.targetState==='UNKNOWN'||selected.targetState===record.state||(intent.expectedTargetState!==undefined&&selected.targetState!==intent.expectedTargetState))return {status:'DENIED'};
   const current=await readCommercialCaseDetail(config,binding,send);
   if(current.state!==record.state||current.updated!==record.updated)return {status:'STALE'};
   if(await authorizeWrite()!==true)return {status:'DENIED'};

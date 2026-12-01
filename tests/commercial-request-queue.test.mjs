@@ -81,3 +81,5 @@ test('ambiguous POST or readback never retries a transition',async()=>{
   });assert.equal(v.status,'REVIEW');assert.equal(writes,1);
  }
 });
+
+ test('pilot expected target checked before POST',async()=>{let calls=0;const v=await execute(cfg,binding,{...intent,expectedTargetState:'DONE'},async()=>true,async(_u,o)=>{assert.equal(o.method,'GET');return json(++calls===1?detail:{transitions:[start]});});assert.equal(v.status,'DENIED');assert.equal(calls,2);});

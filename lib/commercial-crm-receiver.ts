@@ -3,14 +3,14 @@ import 'server-only';
 import type {App} from 'firebase-admin/app';
 import {createCommercialCrmAuthorization} from './commercial-crm-authorization';
 import {createCrmTransportStore} from './commercial-crm-transport-store';
-import {createCommercialBindingResolver,createCommercialCaseReader,createCommercialOriginalSourcePolicy} from './commercial-crm-binding-resolver';
+import {createCommercialBindingResolver,createCommercialCaseReader,createCommercialOriginalSourcePolicy,createCommercialPilotTransitionWriter,type PilotTransitionIntent} from './commercial-crm-binding-resolver';
 import {getCommercialJiraConfig} from './commercial-jira-oauth';
 import {describeCommercialCase} from './commercial-case-intake';
 import {readCommercialQueue} from './commercial-request-queue';
 import {createCrmQueueHttpHandler} from './commercial-crm-queue-http-handler.mjs';
 
 type Pilot={key:string;sourceId:string};
-export function createCommercialCrmReceiver({app,enabled,privacyVerified,transportVerified,sourceEvidenceVerified,pilot}:{app:App;enabled:boolean;privacyVerified:boolean;transportVerified:boolean;sourceEvidenceVerified:boolean;pilot?:Pilot}){
+export function createCommercialCrmReceiver({app,enabled,privacyVerified,transportVerified,sourceEvidenceVerified,pilot,authorizePilotWrite}:{app:App;enabled:boolean;privacyVerified:boolean;transportVerified:boolean;sourceEvidenceVerified:boolean;pilot?:Pilot;authorizePilotWrite?:(intent:PilotTransitionIntent)=>Promise<boolean>}){
  // Owner-authorized synthetic-only pilot is separate from global privacy/source verification.
  // Invalid configured scope must fail closed; no unscoped fallback.
  if(pilot!==undefined&&(!/^DEV-[1-9][0-9]{0,19}$/.test(pilot.key)||! /^[A-Za-z0-9]{20}$/.test(pilot.sourceId)))throw Error('CRM_PILOT_SCOPE_INVALID');
@@ -37,8 +37,11 @@ export function createCommercialCrmReceiver({app,enabled,privacyVerified,transpo
   const shared={app,getJiraConfig:getCommercialJiraConfig};
   const resolveAuthorizedBinding=createCommercialBindingResolver({...shared,authorizeSource:requestAuth.authorizeQueueSource});
   const readCase=createCommercialCaseReader({...shared,enabled,privacyVerified:privacyAllowed,authorizeCaseRead:requestAuth.authorizeCaseRead,authorizeTransitionRead:requestAuth.authorizeTransitionRead});
+  const writePolicy=scope&&typeof authorizePilotWrite==='function'?async(intent:PilotTransitionIntent)=>intent.key===scope.key&&intent.transitionId==='11'&&intent.expectedState==='OPEN'&&await requestAuth.authorizeCaseOperation({identity:intent.identity,key:intent.key,operation:'case.read'})===true&&await requestAuth.authorizeCaseOperation({identity:intent.identity,key:intent.key,operation:'case.transitions.read'})===true&&await authorizePilotWrite(intent)===true:undefined;
+  const writer=scope&&writePolicy?createCommercialPilotTransitionWriter({...shared,pilot:scope,authorizeCaseRead:requestAuth.authorizeCaseRead,authorizeTransitionRead:requestAuth.authorizeTransitionRead,authorizePilotWrite:writePolicy}):undefined;
   const handler=createCrmQueueHttpHandler({enabled,privacyVerified:privacyAllowed,deps:{
    ...requestAuth,...store,getJiraConfig:getCommercialJiraConfig,
+   ...(writePolicy&&writer?{authorizeTransitionWrite:writePolicy,executeTransition:writer}:{}),
    readQueue:(config,token)=>readCommercialQueue(config,token,fetch,scope?.key),
    resolveAuthorizedBinding:input=>{
     if(scope&&(input.key!==scope.key||input.reference!==scope.reference||input.category!=='lead')){console.warn('[CRM_PILOT] QUEUE_SCOPE_REJECTED');return Promise.resolve(false);}

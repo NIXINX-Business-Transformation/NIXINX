@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createCrmQueueHttpHandler} from '../lib/commercial-crm-queue-http-handler.mjs';
-import {buildQueueRequest,buildCaseRequest,QUEUE_ENDPOINT,WORKLOAD_SUBJECT} from '../lib/crm-protocol/commercial-queue-protocol.mjs';
+import {buildQueueRequest,buildCaseRequest,buildTransitionRequest,QUEUE_ENDPOINT,WORKLOAD_SUBJECT} from '../lib/crm-protocol/commercial-queue-protocol.mjs';
 const identity={projectId:'nixinx-crm',uid:'fixture',issuer:'https://accounts.google.com',subject:'1234'};
 const req=buildQueueRequest({operatorProof:'fixture.operator'}),now=req.envelope.issuedAt;
 const row={key:'DEV-42',summary:'NIXINX support NXCASE-V1-'+'a'.repeat(64),statusId:'1',state:'OPEN',updated:'2026-11-29T12:00:00Z'};
@@ -95,3 +95,27 @@ test('transition request requires both permissions before reservation and source
    assert.equal((await f.handler(f.request())).status,403);assert.equal(reservations,0);assert.equal(f.caseReads(),0);
   }
  });
+
+
+test('transition dispatch requires explicit write policy, denies replay, and projects result',async()=>{
+ const q=buildTransitionRequest({operatorProof:'fixture.operator',key:detail.key,transitionId:'11',expectedState:'OPEN',expectedUpdated:'2026-11-29T12:00:00.000Z'});
+ const f=fixture();let writes=0;
+ f.deps.verifyWorkloadProof=async({audience})=>({iss:'https://accounts.google.com',sub:WORKLOAD_SUBJECT,aud:audience===q.audience?audience:'invalid',iat:q.envelope.issuedAt,exp:q.envelope.issuedAt+60});
+ const request=()=>makeRequest(QUEUE_ENDPOINT,{},JSON.stringify(q.envelope));
+ assert.equal((await f.handler(request())).status,403);
+ f.deps.authorizeTransitionWrite=async()=>false;
+ f.deps.executeTransition=async()=>{writes++;return {status:'APPLIED',record:{...detail,state:'IN_PROGRESS',updated:'2026-11-29T12:01:00.000Z'}}};
+ assert.equal((await f.handler(request())).status,403);assert.equal(writes,0);
+ f.deps.authorizeTransitionWrite=async intent=>intent.identity===identity&&intent.key===detail.key&&intent.transitionId==='11';
+ const r=await f.handler(request());assert.equal(r.status,200);assert.equal((await r.json()).status,'APPLIED');assert.equal(writes,1);
+ assert.equal((await f.handler(request())).status,403);assert.equal(writes,1);
+});
+test('uncertain or malformed write response yields REVIEW, without retry',async()=>{
+ for(const result of [null,{status:'APPLIED',record:{...detail,key:'DEV-99'}},{status:'APPLIED',record:{...detail,state:'OPEN'}},{status:'APPLIED',record:{...detail,secret:'private'}}]){
+  const f=fixture(),q=buildTransitionRequest({operatorProof:'fixture.operator',key:detail.key,transitionId:'11',expectedState:'OPEN',expectedUpdated:'2026-11-29T12:00:00.000Z'});
+  f.deps.verifyWorkloadProof=async()=>({iss:'https://accounts.google.com',sub:WORKLOAD_SUBJECT,aud:q.audience,iat:q.envelope.issuedAt,exp:q.envelope.issuedAt+60});
+  f.deps.authorizeTransitionWrite=async()=>true;let writes=0;
+  f.deps.executeTransition=async()=>{writes++;if(result===null)throw Error('uncertain');return result;};
+  const r=await f.handler(makeRequest(QUEUE_ENDPOINT,{},JSON.stringify(q.envelope)));assert.equal(r.status,200);assert.deepEqual(await r.json(),{status:'REVIEW'});assert.equal(writes,1);
+ }
+});
