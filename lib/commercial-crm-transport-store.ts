@@ -34,13 +34,17 @@ export function createCrmTransportStore({app,approved,clock=()=>Math.floor(Date.
    const t=now();
    if(workloadSubject!==SUBJECT||typeof requestId!=='string'||!UUID.test(requestId)||!validTime(expiresAt)||expiresAt<=t||expiresAt>t+72)return false;
    const ref=collection.doc('nonce-'+digest(['nonce-v1',workloadSubject,requestId]));
-   return getFirestore(app).runTransaction(async tx=>{
-    const current=await tx.get(ref);
-    // Never overwrite an existing nonce, even if expired; TTL cleanup is separate.
-    if(current.exists||expiresAt<=now())return false;
-    tx.create(ref,{version:1,kind:'nonce',expiresAt:Timestamp.fromMillis(expiresAt*1000)});
-    return true;
-   });
+   // DocumentReference.create uses the server-side exists=false precondition:
+   // one atomic create, not a preliminary read plus a transaction. Never
+   // overwrite, even if expired. Any failed/ambiguous commit denies admission.
+   // The distinct durable pilot write reservations below remain transactional.
+   try{
+    if(expiresAt<=now())return false;
+    await ref.create({version:1,kind:'nonce',expiresAt:Timestamp.fromMillis(expiresAt*1000)});
+    // A slow commit can complete beyond the acceptance window. Preserve
+    // the consumed nonce and deny; do not delete or retry it.
+    return expiresAt>now();
+   }catch{return false;}
   },
   // One stable synthetic intent, independent of transport request nonces.
   async reservePilotTransition({identity,reference,expiresAt,transitionId='11'}:{identity:Identity;reference:string;expiresAt:number;transitionId?:string}):Promise<boolean>{
