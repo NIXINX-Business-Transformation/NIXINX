@@ -35,13 +35,13 @@ export async function findCommercialCaseEvidence(config:Config,source:Source,sen
   if(!jsm.ok){console.warn('[CRM_PILOT] RECONCILIATION_JSM_HTTP',jsm.status);return review();}
   const actual=obj(await jsm.json());
   if(!actual||actual.issueKey!==row.key||String(actual.issueId)!==row.id){console.warn('[CRM_PILOT] RECONCILIATION_JSM_ID_REJECTED');return review();}
+  const valid=(v:unknown)=>v==='1'||v===1;
   const complete=matchesCommercialRequestMetadata(actual);
   if(!complete){
    // The prior same-token proof (scripts/jira-readonly-proof.mjs) established
    // that JSM can omit metadata while Jira's explicit Customer Request Type
    // field supplies the binding. For the exact synthetic pilot, corroborate
    // omissions with a fresh immutable-ID read; never accept contradictions.
-   const valid=(v:unknown)=>v==='1'||v===1;
    const consistent=(flat:string,nested:string)=>{
     const v=actual[flat],n=actual[nested];
     return (v===undefined||valid(v))&&(n===undefined||valid(obj(n)?.id));
