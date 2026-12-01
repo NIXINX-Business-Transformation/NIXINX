@@ -9,7 +9,7 @@ function load(file,deps={}){
  const m={exports:{}};new Function('module','exports','require',code)(m,m.exports,k=>deps[k]??require(k));return m.exports;
 }
 const intake=load('commercial-case-intake.ts');
-const {findCommercialCaseEvidence:find}=load('commercial-case-reconciliation.ts',{'./commercial-case-intake':intake});
+const {findCommercialCaseEvidence:find}=load('commercial-case-reconciliation.ts',{'./commercial-case-intake':intake,'./commercial-request-queue':load('commercial-request-queue.ts')});
 const cfg={enabled:true,projectKey:'DEV',cloudId:'550cce4c-1445-4d1a-bcdf-91128478241a',authorization:'Bearer fixture'};
 const src={collection:'commercial_support_requests',id:'a'.repeat(64),kind:'support'};
 const expected=intake.describeCommercialCase(src);
@@ -115,6 +115,31 @@ test('scoped read starts independent JSM and exact proofs together; both must ag
    },true);
    assert.equal(startedExact,true);assert.equal(calls.length,3);
    assert.equal(result.status,scenario==='valid'?'CANDIDATE':'REVIEW');
+  }
+ }finally{if(previous===undefined)delete process.env.CRM_PILOT_CASE;else process.env.CRM_PILOT_CASE=previous;}
+});
+
+
+test('only requested scoped immutable proof may carry validated before-state for transitions',async()=>{
+ const source={collection:'marketing_leads',id:'fixture0000000000000',kind:'lead'};
+ const pilotRow={...row,fields:{...row.fields,summary:intake.describeCommercialCase(source).summary,status:{id:'10000'},updated:'2026-12-01T05:36:26.073Z'}};
+ const previous=process.env.CRM_PILOT_CASE;process.env.CRM_PILOT_CASE='DEV-12:'+source.id;
+ try{
+  for(const scenario of ['valid','missing-state','unknown-state','wrong-id','not-requested']){
+   const exact={...pilotRow,fields:{...pilotRow.fields}};
+   if(scenario==='missing-state')delete exact.fields.status;
+   if(scenario==='unknown-state')exact.fields.status={id:'999999'};
+   if(scenario==='wrong-id')exact.id='999';
+   const got=await find(cfg,source,async(url,opt)=>{
+    if(opt.method==='POST')return json({isLast:true,issues:[pilotRow]});
+    if(url.includes('/servicedeskapi/'))return json(result);
+    assert.equal(new URL(url).searchParams.get('fields'),'summary,project,issuetype,customfield_10010'+(scenario==='not-requested'?'':',status,updated'));
+    return json(exact);
+   },true,scenario!=='not-requested');
+   if(scenario==='wrong-id'){assert.equal(got.status,'REVIEW');continue;}
+   assert.equal(got.status,'CANDIDATE');
+   if(scenario==='valid')assert.deepEqual(got.record,{key:'DEV-12',category:'lead',state:'DONE',updated:'2026-12-01T05:36:26.073Z'});
+   else assert.equal(got.record,undefined);
   }
  }finally{if(previous===undefined)delete process.env.CRM_PILOT_CASE;else process.env.CRM_PILOT_CASE=previous;}
 });

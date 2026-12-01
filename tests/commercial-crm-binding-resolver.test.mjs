@@ -185,11 +185,12 @@ test('scoped same-request reconciliation reuse preserves separate fresh source a
  const lead={collection:'marketing_leads',id:'x'.repeat(20),kind:'lead'},key='DEV-2',reference=intake.describeCommercialCase(lead).reference;
  const app={options:{projectId:'nixinx-bt'}},scope={key,sourceId:lead.id,reference};
  const initial={createdAt:Timestamp.now(),source:'nixinx.com',schemaVersion:1,consentAt:Timestamp.now(),crmFollowUpConsent:'ACTIVE',jiraCase:{schemaVersion:1,status:'LINKED',category:'lead',reference,issueKey:key,issueId:'123',attempt:'12345678-1234-4123-8123-123456789abc'}};
- for(const scenario of ['same-request','withdrawn','duplicate','changed-attempt','changed-identity','new-request','case-denied','transition-denied']){
+ for(const scenario of ['same-request','withdrawn','duplicate','changed-attempt','changed-identity','new-request','case-denied','transition-denied','before-record','before-record-changed','before-record-detail']){
   let sourceData=initial,duplicate=false,proofs=0,reads=0,detailCalls=0,caseAuth=0,transitionAuth=0,active=0,peak=0;
+  const beforeRecord={key,category:'lead',state:'DONE',updated:'2026-12-01T05:36:26.073Z'};
   const record=()=>({id:lead.id,exists:true,data:()=>sourceData,ref:{get:async()=>({exists:true,data:()=>sourceData})}});
   const db={collection:collection=>({where:(field,op,value)=>({limit:n=>({get:async()=>{reads++;active++;peak=Math.max(peak,active);await Promise.resolve();active--;const matches=sourceData.jiraCase[field.split('.')[1]]===value;return {docs:matches&&collection===lead.collection?(duplicate?[record(),{...record(),id:'y'.repeat(20)}]:[record()]):[]};}})})})};
-  const {createCommercialBindingResolver,createCommercialCaseReader}=load('commercial-crm-binding-resolver.ts',{'./commercial-case-intake':intake,'firebase-admin/firestore':{...require('firebase-admin/firestore'),getFirestore:()=>db},'./commercial-case-reconciliation':{findCommercialCaseEvidence:async()=>{proofs++;return {status:'CANDIDATE',issueKey:key,issueId:'123',reference};}},'./commercial-request-queue':{readCommercialCaseDetail:async()=>{detailCalls++;return {key,category:'lead',state:'DONE',updated:'2026-12-01T05:36:26.073Z'};},readCommercialTransitionsById:async()=>[]}});
+  const {createCommercialBindingResolver,createCommercialCaseReader}=load('commercial-crm-binding-resolver.ts',{'./commercial-case-intake':intake,'firebase-admin/firestore':{...require('firebase-admin/firestore'),getFirestore:()=>db},'./commercial-case-reconciliation':{findCommercialCaseEvidence:async()=>{proofs++;return {status:'CANDIDATE',issueKey:key,issueId:'123',reference,...(scenario.startsWith('before-record')?{record:beforeRecord}:{})};}},'./commercial-request-queue':{readCommercialCaseDetail:async()=>{detailCalls++;return scenario==='before-record-changed'?{...beforeRecord,updated:'2026-12-01T05:36:27.073Z'}:{...beforeRecord};},readCommercialTransitionsById:async()=>[]}});
   const holder={scope},options={app,parallelPilotRead:true,pilotReadEvidence:holder,getJiraConfig:async()=>({fixture:true})};
   const queue=createCommercialBindingResolver({...options,authorizeSource:async()=>true});
   assert.equal(await queue({identity,key,reference,category:'lead'}),true);
@@ -198,10 +199,10 @@ test('scoped same-request reconciliation reuse preserves separate fresh source a
   if(scenario==='duplicate')duplicate=true;
   if(scenario==='changed-attempt')sourceData={...initial,jiraCase:{...initial.jiraCase,attempt:'22345678-1234-4123-8123-123456789abc'}};
   const reader=createCommercialCaseReader({...options,pilotReadEvidence:scenario==='new-request'?{scope}:holder,enabled:true,privacyVerified:true,authorizeCaseRead:async(i,s,d)=>{caseAuth++;return scenario!=='case-denied'&&d.crmFollowUpConsent==='ACTIVE';},authorizeTransitionRead:async()=>{transitionAuth++;return scenario!=='transition-denied';}});
-  const result=await reader({identity:scenario==='changed-identity'?{...identity}:identity,key,operation:'case.transitions.read'});
-  const ok=['same-request','new-request'].includes(scenario);assert.equal(result.status,ok?'OK':'DENIED');assert.equal(proofs,scenario==='new-request'?2:1);assert.equal(detailCalls,ok?2:0);
+  const result=await reader({identity:scenario==='changed-identity'?{...identity}:identity,key,operation:scenario==='before-record-detail'?'case.read':'case.transitions.read'});
+  const ok=['same-request','new-request','before-record','before-record-detail'].includes(scenario);assert.equal(result.status,ok?'OK':scenario==='before-record-changed'?'UNAVAILABLE':'DENIED');assert.equal(proofs,scenario==='new-request'?2:1);assert.equal(detailCalls,scenario.startsWith('before-record')?1:ok?2:0);
   if(scenario!=='duplicate'){assert.equal(reads,12);assert.equal(caseAuth,1);}
-  if(ok)assert.equal(transitionAuth,1);
+  if(ok)assert.equal(transitionAuth,scenario==='before-record-detail'?0:1);
   if(scenario==='same-request')assert.equal(peak,6);
   if(scenario==='new-request')assert.equal(peak,3);
  }

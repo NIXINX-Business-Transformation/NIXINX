@@ -139,7 +139,7 @@ export function createCommercialCaseReader(options:Omit<Options,'authorizeSource
    // observation. The fresh source/binding and independent grants were checked
    // by the resolver above; no state is returned from the earlier snapshot.
    const prior=options.pilotReadEvidence?.verified;
-   const before=input.operation==='case.transitions.read'&&options.parallelPilotRead&&prior?.identity===input.identity&&prior.binding.key===binding.key&&prior.binding.issueId===binding.issueId&&prior.binding.reference===binding.reference&&prior.binding.category===binding.category&&prior.record?.key===binding.key&&prior.record.category===binding.category?prior.record:undefined;
+   const before=input.operation==='case.transitions.read'&&options.parallelPilotRead&&prior?.identity===input.identity&&options.pilotReadEvidence?.scope.key===binding.key&&options.pilotReadEvidence.scope.reference===binding.reference&&prior.sourceId===options.pilotReadEvidence.scope.sourceId&&prior.binding.key===binding.key&&prior.binding.issueId===binding.issueId&&prior.binding.reference===binding.reference&&prior.binding.category===binding.category&&prior.record?.key===binding.key&&prior.record.category===binding.category?prior.record:undefined;
    if(before)console.info('[CRM_TIMING]','JIRA_DETAIL_BEFORE_REUSED',0);
    const record=before??await timedRead('JIRA_DETAIL',()=>readCommercialCaseDetail(config,binding));
    if(input.operation==='case.read')return {status:'OK',record} as const;
