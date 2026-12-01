@@ -4,7 +4,7 @@ import type {App} from 'firebase-admin/app';
 import {getAuth} from 'firebase-admin/auth';
 import {getFirestore,Timestamp} from 'firebase-admin/firestore';
 import {describeCommercialCase,type Source} from './commercial-case-intake';
-import {findCommercialCaseEvidence} from './commercial-case-reconciliation';
+import {findCommercialCaseEvidence,type PilotExactRecord} from './commercial-case-reconciliation';
 import {readCommercialCaseDetail,readCommercialTransitionsById,executeCommercialTransitionCandidate,type Config} from './commercial-request-queue';
 
 type Identity=Readonly<{projectId:string;uid:string;issuer:string;subject:string}>;
@@ -15,7 +15,7 @@ type Binding=Readonly<{key:string;issueId:string;reference:string;category:Categ
 // for each scoped request; never persist or reuse it across requests or writes.
 export type PilotReadEvidence={
  scope:Readonly<{key:string;sourceId:string;reference:string}>;
- verified?:Readonly<{identity:Identity;sourceId:string;attempt:string;binding:Binding}>;
+ verified?:Readonly<{identity:Identity;sourceId:string;attempt:string;binding:Binding;record?:PilotExactRecord}>;
 };
 type Options={
  app:App;
@@ -101,9 +101,9 @@ function createResolver({app,authorizeSource,getJiraConfig,parallelPilotRead=fal
    console.info('[CRM_TIMING]','JIRA_RECONCILE_REUSED',0);
    return binding;
   }
-  const evidence=await timedRead('JIRA_RECONCILE',async()=>findCommercialCaseEvidence(await getJiraConfig(),source,fetch,parallelPilotRead));
+  const evidence=await timedRead('JIRA_RECONCILE',async()=>findCommercialCaseEvidence(await getJiraConfig(),source,fetch,parallelPilotRead,!keyOnly&&!!scopedEvidence));
   if(evidence.status==='CANDIDATE'&&evidence.issueKey===key&&evidence.issueId===b.issueId&&evidence.reference===reference){
-   if(!keyOnly&&scopedEvidence)scopedEvidence.verified=Object.freeze({identity,sourceId:source.id,attempt:b.attempt,binding});
+   if(!keyOnly&&scopedEvidence)scopedEvidence.verified=Object.freeze({identity,sourceId:source.id,attempt:b.attempt,binding,...(evidence.record?{record:evidence.record}:{})});
    return binding;
   }
   console.warn('[CRM_PILOT] JIRA_EVIDENCE_REJECTED');return null;
@@ -135,7 +135,13 @@ export function createCommercialCaseReader(options:Omit<Options,'authorizeSource
    const binding=await (input.operation==='case.read'?detail:transition)(input);
    if(!binding)return {status:'DENIED'} as const;
    const config=await options.getJiraConfig();
-   const record=await timedRead('JIRA_DETAIL',()=>readCommercialCaseDetail(config,binding));
+   // Only transitions may reuse the earlier exact snapshot as their BEFORE
+   // observation. The fresh source/binding and independent grants were checked
+   // by the resolver above; no state is returned from the earlier snapshot.
+   const prior=options.pilotReadEvidence?.verified;
+   const before=input.operation==='case.transitions.read'&&options.parallelPilotRead&&prior?.identity===input.identity&&prior.binding.key===binding.key&&prior.binding.issueId===binding.issueId&&prior.binding.reference===binding.reference&&prior.binding.category===binding.category&&prior.record?.key===binding.key&&prior.record.category===binding.category?prior.record:undefined;
+   if(before)console.info('[CRM_TIMING]','JIRA_DETAIL_BEFORE_REUSED',0);
+   const record=before??await timedRead('JIRA_DETAIL',()=>readCommercialCaseDetail(config,binding));
    if(input.operation==='case.read')return {status:'OK',record} as const;
    const rows=await timedRead('JIRA_TRANSITIONS',()=>readCommercialTransitionsById(config,binding.issueId));
    const current=await timedRead('JIRA_DETAIL_READBACK',()=>readCommercialCaseDetail(config,binding));
@@ -143,7 +149,7 @@ export function createCommercialCaseReader(options:Omit<Options,'authorizeSource
    // Metadata only, not an executable action. Do not expose arbitrary Jira
    // labels, custom field names or resolution names. Screened/required-field
    // transitions are explicitly marked for later workflow-specific handling.
-   return {status:'OK',record,transitions:rows.map(row=>({id:row.id,targetState:row.targetState,requiresInput:row.hasScreen||row.requiredFields.length>0}))} as const;
+   return {status:'OK',record:current,transitions:rows.map(row=>({id:row.id,targetState:row.targetState,requiresInput:row.hasScreen||row.requiredFields.length>0}))} as const;
   }catch{return {status:'UNAVAILABLE'} as const;}
  };
 }
