@@ -119,3 +119,22 @@ test('uncertain or malformed write response yields REVIEW, without retry',async(
   const r=await f.handler(makeRequest(QUEUE_ENDPOINT,{},JSON.stringify(q.envelope)));assert.equal(r.status,200);assert.deepEqual(await r.json(),{status:'REVIEW'});assert.equal(writes,1);
  }
 });
+
+test('scoped workspace read uses one verified identity and nonce, queue membership before case lookup',async()=>{
+ for(const op of ['workspace.case.read','workspace.transitions.read'])for(const scenario of ['ok','no-scope','no-queue-grant','no-case-grant','missing-member','replay']){
+  const f=fixture(),q=buildCaseRequest({operatorProof:'fixture.operator',key:detail.key,operation:op});let verify=0,nonce=0,cases=0;
+  f.deps.verifyWorkloadProof=async({audience})=>{assert.equal(audience,q.audience);return {iss:'https://accounts.google.com',sub:WORKLOAD_SUBJECT,aud:audience,iat:q.envelope.issuedAt,exp:q.envelope.issuedAt+3600};};
+  f.deps.verifyOperatorProof=async()=>{verify++;return identity;};
+  f.deps.loadCommercialOperators=async()=>[{...identity,active:true,role:'commercial-operator',readOperations:scenario==='no-queue-grant'?['case.read','case.transitions.read']:scenario==='no-case-grant'?['queue.read']:['queue.read','case.read','case.transitions.read']}];
+  const reserve=f.deps.reserveOnce;f.deps.reserveOnce=async input=>{nonce++;return reserve(input);};
+  f.deps.authorizeCaseOperation=async x=>x.identity===identity&&x.key===detail.key;
+  if(scenario==='missing-member')f.deps.resolveAuthorizedBinding=async()=>false;
+  f.deps.readCase=async x=>{cases++;assert.equal(f.reads(),1);assert.deepEqual(x,{identity,key:detail.key,operation:op==='workspace.transitions.read'?'case.transitions.read':'case.read'});return {status:'OK',record:detail,...(op==='workspace.transitions.read'?{transitions:[]}: {})};};
+  const handler=createCrmQueueHttpHandler({enabled:true,privacyVerified:true,deps:f.deps,pilotWorkspaceKey:scenario==='no-scope'?undefined:detail.key});
+  const send=()=>handler(makeRequest(QUEUE_ENDPOINT,{},JSON.stringify(q.envelope)));
+  const result=await send();const ok=['ok','replay'].includes(scenario);assert.equal(result.status,ok?200:403);
+  assert.equal(cases,ok?1:0);assert.equal(verify,scenario==='no-scope'?0:1);assert.equal(nonce,['ok','replay','missing-member'].includes(scenario)?1:0);
+  if(ok){const body=await result.json();assert.equal(body.page.items[0].key,detail.key);assert.equal(body.detail.record.key,detail.key);}
+  if(scenario==='replay'){assert.equal((await send()).status,403);assert.equal(cases,1);}
+ }
+});
