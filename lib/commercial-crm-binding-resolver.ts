@@ -17,6 +17,7 @@ type Options={
  authorizeSource:(identity:Identity,source:Source,data:Readonly<FirebaseFirestore.DocumentData>)=>Promise<boolean>;
  // Trusted existing Comercial OAuth config, obtained only after authorization.
  getJiraConfig:()=>Promise<Config>;
+ parallelPilotRead?:boolean;
 };
 const keyPattern=/^DEV-[1-9][0-9]{0,19}$/;
 const issueIdPattern=/^[1-9][0-9]{0,19}$/;
@@ -35,7 +36,7 @@ function verifyCurrentSource(source:Source,data:FirebaseFirestore.DocumentData):
  return data.kind===source.kind&&typeof data.uid==='string'&&data.uid.length>0;
 }
 
-function createResolver({app,authorizeSource,getJiraConfig}:Options){
+function createResolver({app,authorizeSource,getJiraConfig,parallelPilotRead=false}:Options){
  if(app.options.projectId!=='nixinx-bt'||typeof authorizeSource!=='function'||typeof getJiraConfig!=='function')throw Error('BINDING_RESOLVER_UNCONFIGURED');
  const db=getFirestore(app);
  return async ({identity,key,reference,category}:Omit<Input,'reference'|'category'>&Partial<Pick<Input,'reference'|'category'>>,keyOnly:boolean):Promise<Binding|null>=>{
@@ -71,7 +72,7 @@ function createResolver({app,authorizeSource,getJiraConfig}:Options){
   if(await authorizeSource(identity,source,data)!==true){console.warn('[CRM_PILOT] SOURCE_POLICY_REJECTED');return null;}
   // Reuse existing read-only Jira reconciliation, including immutable issue ID,
   // project/desk/type evidence. No new Jira query implementation.
-  const evidence=await findCommercialCaseEvidence(await getJiraConfig(),source);
+  const evidence=await findCommercialCaseEvidence(await getJiraConfig(),source,fetch,parallelPilotRead);
   if(evidence.status==='CANDIDATE'&&evidence.issueKey===key&&evidence.issueId===b.issueId&&evidence.reference===reference)return Object.freeze({key,issueId:b.issueId,reference,category});
   console.warn('[CRM_PILOT] JIRA_EVIDENCE_REJECTED');return null;
  };

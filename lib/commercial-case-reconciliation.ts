@@ -10,7 +10,7 @@ function obj(x:unknown):Record<string,unknown>|undefined{
  return x&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:undefined;
 }
 const id=(x:unknown):x is string=>typeof x==='string'&&/^[1-9][0-9]{0,19}$/.test(x);
-export async function findCommercialCaseEvidence(config:Config,source:Source,send:typeof fetch=fetch):Promise<Evidence>{
+export async function findCommercialCaseEvidence(config:Config,source:Source,send:typeof fetch=fetch,parallelPilotRead=false):Promise<Evidence>{
  if(!config.enabled||config.cloudId!==cloud||config.projectKey!=='DEV'||typeof config.authorization!=='string'||config.authorization.length>16384||!/^Bearer [A-Za-z0-9._~+\/=-]+$/.test(config.authorization))throw Error('JIRA_NOT_CONFIGURED');
  const expected=describeCommercialCase(source);
  // Only generated correlation enters JQL; no operator-provided query or source id.
@@ -25,16 +25,23 @@ export async function findCommercialCaseEvidence(config:Config,source:Source,sen
   const project=obj(fields?.project),issueType=obj(fields?.issuetype);
   const requestType=obj(obj(fields?.customfield_10010)?.requestType);
   if(!row||typeof row.key!=='string'||!/^DEV-[1-9][0-9]{0,19}$/.test(row.key)||!id(row.id)||fields?.summary!==expected.summary||project?.key!=='DEV'||project?.id!=='10000'||issueType?.id!=='10001'||!requestType||String(requestType.id)!=='1'||String(requestType.serviceDeskId)!=='1'||String(requestType.issueTypeId)!=='10001'){console.warn('[CRM_PILOT] RECONCILIATION_JIRA_METADATA_REJECTED');return review();}
-  const jsm=await send(base+'/rest/servicedeskapi/request/'+encodeURIComponent(row.key)+'?expand=serviceDesk&expand=requestType',{method:'GET',headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
+  const pilotExact=source.collection==='marketing_leads'&&source.kind==='lead'&&process.env.CRM_PILOT_CASE===row.key+':'+source.id;
+  const getExact=()=>send(base+'/rest/api/3/issue/'+encodeURIComponent(row.id as string)+'?fields=summary,project,issuetype,customfield_10010',{method:'GET',headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
+  const getJsm=()=>send(base+'/rest/servicedeskapi/request/'+encodeURIComponent(row.key as string)+'?expand=serviceDesk&expand=requestType',{method:'GET',headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
+  // The existing synthetic read pilot regularly needs both independent
+  // checks. Start them together, but still require each applicable proof.
+  // Do not alter reconciliation ordering for write or non-pilot callers.
+  const [jsm,prefetchedExact]=parallelPilotRead&&pilotExact?await Promise.all([getJsm(),getExact()]):[await getJsm(),undefined];
   if(!jsm.ok){console.warn('[CRM_PILOT] RECONCILIATION_JSM_HTTP',jsm.status);return review();}
   const actual=obj(await jsm.json());
   if(!actual||actual.issueKey!==row.key||String(actual.issueId)!==row.id){console.warn('[CRM_PILOT] RECONCILIATION_JSM_ID_REJECTED');return review();}
-  if(!matchesCommercialRequestMetadata(actual)){
+  const valid=(v:unknown)=>v==='1'||v===1;
+  const complete=matchesCommercialRequestMetadata(actual);
+  if(!complete){
    // The prior same-token proof (scripts/jira-readonly-proof.mjs) established
    // that JSM can omit metadata while Jira's explicit Customer Request Type
    // field supplies the binding. For the exact synthetic pilot, corroborate
    // omissions with a fresh immutable-ID read; never accept contradictions.
-   const valid=(v:unknown)=>v==='1'||v===1;
    const consistent=(flat:string,nested:string)=>{
     const v=actual[flat],n=actual[nested];
     return (v===undefined||valid(v))&&(n===undefined||valid(obj(n)?.id));
@@ -44,11 +51,14 @@ export async function findCommercialCaseEvidence(config:Config,source:Source,sen
    if((!deskMissing&&!typeMissing)||!consistent('serviceDeskId','serviceDesk')||!consistent('requestTypeId','requestType')){
     console.warn('[CRM_PILOT] RECONCILIATION_JSM_METADATA_CONFLICT');return review();
    }
-   const pilot=process.env.CRM_PILOT_CASE;
-   if(source.collection!=='marketing_leads'||source.kind!=='lead'||pilot!==row.key+':'+source.id){
+   if(!pilotExact){
     console.warn('[CRM_PILOT] RECONCILIATION_JSM_METADATA_MISSING');return review();
    }
-   const exact=await send(base+'/rest/api/3/issue/'+encodeURIComponent(row.id)+'?fields=summary,project,issuetype,customfield_10010',{method:'GET',headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
+  }
+  // If a scoped read started the exact proof, require it to agree even
+  // when JSM supplies complete metadata. No result from a failed check.
+  if(!complete||prefetchedExact){
+   const exact=prefetchedExact??await getExact();
    if(!exact.ok){console.warn('[CRM_PILOT] RECONCILIATION_EXACT_ISSUE_HTTP',exact.status);return review();}
    const exactRow=obj(await exact.json()),exactFields=obj(exactRow?.fields);
    const exactProject=obj(exactFields?.project),exactIssueType=obj(exactFields?.issuetype);

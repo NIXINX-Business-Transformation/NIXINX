@@ -93,3 +93,28 @@ test('synthetic pilot only: exact JSM identity plus explicit request-type and de
   delete process.env.CRM_PILOT_CASE;assert.equal((await invoke(partial,pilotRow)).status,'REVIEW');assert.equal(calls,2);
  }finally{if(saved===undefined)delete process.env.CRM_PILOT_CASE;else process.env.CRM_PILOT_CASE=saved;}
 });
+
+test('scoped read starts independent JSM and exact proofs together; both must agree',async()=>{
+ const source={collection:'marketing_leads',id:'fixture0000000000000',kind:'lead'};
+ const pilotRow={...row,fields:{...row.fields,summary:intake.describeCommercialCase(source).summary}};
+ const previous=process.env.CRM_PILOT_CASE;process.env.CRM_PILOT_CASE='DEV-12:'+source.id;
+ try{
+  for(const scenario of ['valid','wrong-exact','wrong-jsm']){
+   let releaseJsm,startedExact=false;
+   const jsmGate=new Promise(resolve=>{releaseJsm=resolve;});
+   const calls=[];
+   const result=await find(cfg,source,async(url,opt)=>{
+    calls.push(url);
+    if(opt.method==='POST')return json({isLast:true,issues:[pilotRow]});
+    if(url.includes('/servicedeskapi/')){
+     await jsmGate;
+     return json({issueKey:'DEV-12',issueId:'123',serviceDeskId:scenario==='wrong-jsm'?'2':'1'});
+    }
+    startedExact=true;releaseJsm();
+    return json(scenario==='wrong-exact'?{...pilotRow,id:'999'}:pilotRow);
+   },true);
+   assert.equal(startedExact,true);assert.equal(calls.length,3);
+   assert.equal(result.status,scenario==='valid'?'CANDIDATE':'REVIEW');
+  }
+ }finally{if(previous===undefined)delete process.env.CRM_PILOT_CASE;else process.env.CRM_PILOT_CASE=previous;}
+});
