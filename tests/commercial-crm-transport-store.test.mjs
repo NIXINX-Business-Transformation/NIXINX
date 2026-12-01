@@ -15,7 +15,7 @@ function fixture(){
  const records=new Map();
  const snap=id=>({exists:records.has(id),data:()=>records.get(id)});
  const create=(id,data)=>{if(records.has(id))throw Error('exists');records.set(id,data)};
- const db={collection:name=>{assert.equal(name,'commercial_crm_transport_state');return {doc:id=>({id,get:async()=>snap(id),create:async data=>create(id,data)})}},runTransaction(fn){const p=tail.then(()=>fn({get:async ref=>snap(ref.id),create:(ref,data)=>create(ref.id,data)}));tail=p.catch(()=>{});return p;}};
+ const db={collection:name=>{assert.equal(name,'commercial_crm_transport_state');return {doc:id=>({id,get:async()=>snap(id),create:async data=>create(id,data)})}},runTransaction(fn){const p=tail.then(()=>fn({get:async ref=>snap(ref.id),create:(ref,data)=>create(ref.id,data),update:(ref,data)=>records.set(ref.id,{...records.get(ref.id),...data})}));tail=p.catch(()=>{});return p;}};
  const app={options:{projectId:'nixinx-bt'},db};
  const opts={app,approved:true,clock:()=>time};
  return {app,opts,records,store:createCrmTransportStore(opts),setTime:t=>{time=t}};
@@ -45,4 +45,16 @@ test('malformed stored state and storage failure deny or propagate to fail-close
  const row=[...f.records.values()][0];row.expiresAt=Timestamp.fromMillis(999000);
  assert.equal(await f.store.ownsCursor({identity,cursor}),false);
  await assert.rejects(f.store.issueCursor({identity,upstreamToken:'bad\nvalue'}));
+});
+
+test('stable pilot reservation is one-shot across instances, records pseudonymous attribution and finalizes once',async()=>{
+ const f=fixture(),other=createCrmTransportStore(f.opts),input={identity,reference:'NXCASE-V1-'+'a'.repeat(64),expiresAt:2000};
+ assert.deepEqual(await Promise.all([f.store.reservePilotTransition(input),other.reservePilotTransition(input)]),[true,false]);
+ assert.equal(await other.reservePilotTransition({...input,identity:{...identity,uid:'different'}}),false);
+ assert.equal(await f.store.finalizePilotTransition({...input,identity:{...identity,uid:'different'},status:'APPLIED'}),false);
+ assert.equal(await f.store.finalizePilotTransition({...input,status:'APPLIED'}),true);
+ assert.equal(await f.store.finalizePilotTransition({...input,status:'REVIEW'}),false);
+ const row=[...f.records.values()][0];assert.equal(row.status,'APPLIED');assert.match(row.ownerHash,/^[a-f0-9]{64}$/);
+ assert.equal(f.records.size,1);assert.doesNotMatch(JSON.stringify(row),/fixture|NXCASE|subject/);
+ f.setTime(2001);assert.equal(await f.store.reservePilotTransition({...input,expiresAt:2100}),false);
 });

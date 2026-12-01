@@ -5,7 +5,7 @@ import {getAuth} from 'firebase-admin/auth';
 import {getFirestore,Timestamp} from 'firebase-admin/firestore';
 import {describeCommercialCase,type Source} from './commercial-case-intake';
 import {findCommercialCaseEvidence} from './commercial-case-reconciliation';
-import {readCommercialCaseDetail,readCommercialTransitionsById,type Config} from './commercial-request-queue';
+import {readCommercialCaseDetail,readCommercialTransitionsById,executeCommercialTransitionCandidate,type Config} from './commercial-request-queue';
 
 type Identity=Readonly<{projectId:string;uid:string;issuer:string;subject:string}>;
 type Category=Source['kind'];
@@ -147,5 +147,37 @@ export function createCommercialOriginalSourcePolicy({app,sourceEvidenceVerified
    return holder.uid===data.uid&&holder.disabled===false&&holder.emailVerified===true&&
     typeof holder.email==='string'&&holder.email.toLowerCase()===data.email.toLowerCase();
   }catch{return false;}
+ };
+}
+
+
+// Candidate only; the current production route supplies no write approval.
+export type PilotTransitionIntent=Readonly<{identity:Identity;key:string;operation:'case.transition.execute';transitionId:string;expectedState:import('./commercial-request-queue').QueueState;expectedUpdated:string}>;
+type PilotTransitionOptions=Omit<Options,'authorizeSource'>&{pilot:Readonly<{key:string;sourceId:string;reference:string}>;authorizeCaseRead:Options['authorizeSource'];authorizeTransitionRead:Options['authorizeSource'];authorizePilotWrite:(intent:PilotTransitionIntent)=>Promise<boolean>;reservePilotWrite:(intent:PilotTransitionIntent)=>Promise<boolean>;finalizePilotWrite:(intent:PilotTransitionIntent,status:string)=>Promise<boolean>};
+export function createCommercialPilotTransitionWriter(options:PilotTransitionOptions){
+ const {pilot,app,authorizePilotWrite}=options;
+ const scoped=(source:Source,data:Readonly<FirebaseFirestore.DocumentData>)=>source.collection==='marketing_leads'&&source.kind==='lead'&&source.id===pilot.sourceId&&data.qaFixture===pilot.sourceId&&data.jiraCase?.reference===pilot.reference&&data.jiraCase?.issueKey===pilot.key;
+ return async(intent:PilotTransitionIntent)=>{
+  if(!intent||intent.operation!=='case.transition.execute'||intent.key!==pilot.key||intent.transitionId!=='11'||intent.expectedState!=='OPEN'||typeof authorizePilotWrite!=='function')return {status:'DENIED'} as const;
+  try{
+   if(await authorizePilotWrite(intent)!==true)return {status:'DENIED'} as const;
+   const sourcePolicy:Options['authorizeSource']=async(identity,source,data)=>scoped(source,data)&&await options.authorizeCaseRead(identity,source,data)===true&&await options.authorizeTransitionRead(identity,source,data)===true;
+   const resolve=createCommercialCaseBindingResolver({...options,authorizeCaseRead:sourcePolicy});
+   const binding=await resolve(intent);
+   if(!binding||binding.category!=='lead'||binding.reference!==pilot.reference)return {status:'DENIED'} as const;
+   const source:Source={collection:'marketing_leads',id:pilot.sourceId,kind:'lead'};
+   const reauthorize=async()=>{
+    if(await authorizePilotWrite(intent)!==true)return false;
+    const snap=await getFirestore(app).collection(source.collection).doc(source.id).get();
+    const data=snap.data(),b=data?.jiraCase;
+    return !!(snap.exists&&data&&verifyCurrentSource(source,data)&&object(b)&&b.schemaVersion===1&&b.status==='LINKED'&&b.category==='lead'&&b.issueKey===binding.key&&b.issueId===binding.issueId&&b.reference===binding.reference&&typeof b.attempt==='string'&&attemptPattern.test(b.attempt)&&await sourcePolicy(intent.identity,source,data)&&await authorizePilotWrite(intent)===true);
+   };
+   let reserved=false;
+   const result=await executeCommercialTransitionCandidate(await options.getJiraConfig(),binding,{transitionId:intent.transitionId,expectedState:intent.expectedState,expectedUpdated:intent.expectedUpdated,expectedTargetState:'IN_PROGRESS'},reauthorize,fetch,async()=>{
+    reserved=await options.reservePilotWrite(intent);return reserved;
+   });
+   if(reserved){try{if(await options.finalizePilotWrite(intent,result.status)!==true)return {status:'REVIEW'} as const;}catch{return {status:'REVIEW'} as const;}}
+   return result;
+  }catch{return {status:'UNAVAILABLE'} as const;}
  };
 }
