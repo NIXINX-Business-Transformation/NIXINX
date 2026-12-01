@@ -98,3 +98,29 @@ test('authorization is rechecked after durable reservation; expiry or revocation
   assert.equal(v.status,allowed?'APPLIED':'DENIED');assert.equal(writes,allowed?1:0);assert.equal(reservations,1);assert.equal(approvals,3);assert.equal(calls,allowed?5:3);
  }
 });
+
+test('exact synthetic close sends only approved resolution and verifies it from Jira',async()=>{
+ const lead={...binding,key:'DEV-2',category:'lead'};
+ const before={...changed,key:lead.key,fields:{...changed.fields,summary:'NIXINX lead '+lead.reference}};
+ const meta={...complete,fields:{resolution:{...complete.fields.resolution,operations:['set']}}};
+ const close={transitionId:'21',expectedState:'IN_PROGRESS',expectedUpdated:before.fields.updated,expectedTargetState:'DONE',expectedResolutionId:'10000'};
+ const after={...before,fields:{...before.fields,status:{id:'10000',name:'Finalizada'},updated:'2026-11-28T20:02:00.000Z',resolution:{id:'10000'}}};
+ for(const scenario of ['ok','wrong-resolution','wrong-option','missing-set','extra-required']){
+  let calls=0,writes=0;
+  const result=await execute(cfg,lead,close,async()=>true,async(url,opt)=>{
+   calls++;
+   if(calls===2){
+    const fields=structuredClone(meta.fields);
+    if(scenario==='wrong-option')fields.resolution.allowedValues=[{id:'10001',name:"Won't Do"}];
+    if(scenario==='missing-set')delete fields.resolution.operations;
+    if(scenario==='extra-required')fields.comment={required:true};
+    return json({transitions:[{...meta,fields}]});
+   }
+   if(opt.method==='POST'){writes++;assert.deepEqual(JSON.parse(opt.body),{transition:{id:'21'},fields:{resolution:{id:'10000'}}});return new Response(null,{status:204});}
+   if(writes){assert.match(url,/,resolution$/);return json(scenario==='wrong-resolution'?{...after,fields:{...after.fields,resolution:{id:'10001'}}}:after);}
+   return json(before);
+  },async()=>true);
+  assert.equal(result.status,scenario==='ok'?'APPLIED':scenario==='wrong-resolution'?'REVIEW':'DENIED');assert.equal(writes,['ok','wrong-resolution'].includes(scenario)?1:0);
+ }
+ for(const patch of [{expectedResolutionId:'10001'},{expectedState:'OPEN'},{transitionId:'31'}])assert.equal((await execute(cfg,lead,{...close,...patch},async()=>true,async()=>{throw Error('unexpected read')})).status,'DENIED');
+});
