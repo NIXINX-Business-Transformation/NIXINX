@@ -22,7 +22,7 @@ test('only exact single match and independent JSM read produce candidate; no wri
   assert.equal(opt.redirect,'error');assert.equal(opt.cache,'no-store');
   calls++;
   if(calls===1){assert.equal(opt.method,'POST');assert.ok(url.endsWith('/rest/api/3/search/jql'));const p=JSON.parse(opt.body);assert.ok(p.jql.startsWith('project = DEV AND summary ~'));assert.ok(p.jql.includes(expected.reference));assert.ok(!opt.body.includes(src.id));return json({isLast:true,issues:[row]});}
-  assert.equal(opt.method,'GET');assert.ok(url.endsWith('/rest/servicedeskapi/request/DEV-12'));assert.equal(opt.body,undefined);return json(result);
+  assert.equal(opt.method,'GET');assert.ok(url.endsWith('/rest/servicedeskapi/request/DEV-12?expand=serviceDesk&expand=requestType'));assert.equal(opt.body,undefined);return json(result);
  };
  assert.deepEqual(await find(cfg,src,send),{status:'CANDIDATE',issueKey:'DEV-12',issueId:'123',reference:expected.reference});assert.equal(calls,2);
 });
@@ -48,4 +48,15 @@ test('accept consistent flat or nested JSM metadata; require both desk and type 
  for(const v of [{...flat,requestType:{id:'2'}},{...nested,requestTypeId:'2'},{...flat,serviceDesk:{id:2}},{...nested,serviceDeskId:2},{...flat,requestType:{}},{...flat,requestType:null},{...flat,requestTypeId:undefined},{...flat,serviceDeskId:undefined},{...flat,requestTypeId:true}]){
   let calls=0;assert.deepEqual(await find(cfg,src,async()=>++calls===1?json({isLast:true,issues:[row]}):json(v)),{status:'REVIEW'});
  }
+});
+
+test('requests explicit JSM expansions when default representation omits request type',async()=>{
+ let calls=0;
+ const got=await find(cfg,src,async(url,opt)=>{
+  if(++calls===1)return json({isLast:true,issues:[row]});
+  assert.equal(opt.method,'GET');
+  const parsed=new URL(url);assert.deepEqual(parsed.searchParams.getAll('expand'),['serviceDesk','requestType']);
+  return json({issueKey:'DEV-12',issueId:'123',serviceDesk:{id:'1'},requestType:{id:'1',serviceDeskId:'1',issueTypeId:'10001'}});
+ });
+ assert.equal(got.status,'CANDIDATE');assert.equal(calls,2);
 });

@@ -25,7 +25,7 @@ export async function findCommercialCaseEvidence(config:Config,source:Source,sen
   const project=obj(fields?.project),issueType=obj(fields?.issuetype);
   const requestType=obj(obj(fields?.customfield_10010)?.requestType);
   if(!row||typeof row.key!=='string'||!/^DEV-[1-9][0-9]{0,19}$/.test(row.key)||!id(row.id)||fields?.summary!==expected.summary||project?.key!=='DEV'||project?.id!=='10000'||issueType?.id!=='10001'||!requestType||String(requestType.id)!=='1'||String(requestType.serviceDeskId)!=='1'||String(requestType.issueTypeId)!=='10001'){console.warn('[CRM_PILOT] RECONCILIATION_JIRA_METADATA_REJECTED');return review();}
-  const jsm=await send(base+'/rest/servicedeskapi/request/'+encodeURIComponent(row.key),{method:'GET',headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
+  const jsm=await send(base+'/rest/servicedeskapi/request/'+encodeURIComponent(row.key)+'?expand=serviceDesk&expand=requestType',{method:'GET',headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
   if(!jsm.ok){console.warn('[CRM_PILOT] RECONCILIATION_JSM_HTTP',jsm.status);return review();}
   const actual=obj(await jsm.json());
   if(!actual||actual.issueKey!==row.key||String(actual.issueId)!==row.id){console.warn('[CRM_PILOT] RECONCILIATION_JSM_ID_REJECTED');return review();}
