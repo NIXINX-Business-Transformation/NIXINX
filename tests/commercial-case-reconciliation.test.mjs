@@ -62,7 +62,7 @@ test('requests explicit JSM expansions when default representation omits request
 });
 
 
-test('synthetic pilot only: exact JSM identity and desk plus explicit request-type readback',async()=>{
+test('synthetic pilot only: exact JSM identity plus explicit request-type and desk readback',async()=>{
  const pilotSource={collection:'marketing_leads',id:'fixture0000000000000',kind:'lead'};
  const p=intake.describeCommercialCase(pilotSource);
  const pilotRow={...row,fields:{...row.fields,summary:p.summary}};
@@ -82,10 +82,12 @@ test('synthetic pilot only: exact JSM identity and desk plus explicit request-ty
   });};
   assert.equal((await invoke(partial,pilotRow)).status,'CANDIDATE');assert.equal(calls,3);
   assert.equal((await invoke({issueKey:'DEV-12',issueId:'123',serviceDesk:{id:1}},pilotRow)).status,'CANDIDATE');assert.equal(calls,3);
+  assert.equal((await invoke({issueKey:'DEV-12',issueId:'123'},pilotRow)).status,'CANDIDATE');assert.equal(calls,3);
+  assert.equal((await invoke({issueKey:'DEV-12',issueId:'123',requestTypeId:'1'},pilotRow)).status,'CANDIDATE');assert.equal(calls,3);
   for(const bad of [null,{...pilotRow,key:'DEV-99'},{...pilotRow,id:'999'},altered({summary:'different'}),altered({project:{key:'DEV',id:'2'}}),altered({issuetype:{id:'2'}}),altered({customfield_10010:undefined}),altered({customfield_10010:{requestType:{id:2,serviceDeskId:1,issueTypeId:10001}}}),altered({customfield_10010:{requestType:{id:1,serviceDeskId:2,issueTypeId:10001}}}),altered({customfield_10010:{requestType:{id:1,serviceDeskId:1,issueTypeId:2}}}),new Response('',{status:403})]){
    assert.equal((await invoke(partial,bad)).status,'REVIEW');assert.equal(calls,3);
   }
-  for(const bad of [{...partial,requestTypeId:'2'},{...partial,requestType:null},{...partial,serviceDeskId:'2'},{issueKey:'DEV-12',issueId:'123'},{...partial,issueId:'999'},{...partial,serviceDesk:{id:2}}]){
+  for(const bad of [{...partial,requestTypeId:'2'},{...partial,requestType:null},{...partial,serviceDeskId:'2'},{issueKey:'DEV-12',issueId:'123',serviceDesk:null},{issueKey:'DEV-12',issueId:'123',requestTypeId:'2'},{...partial,issueId:'999'},{...partial,serviceDesk:{id:2}}]){
    assert.equal((await invoke(bad,pilotRow)).status,'REVIEW');assert.equal(calls,2);
   }
   delete process.env.CRM_PILOT_CASE;assert.equal((await invoke(partial,pilotRow)).status,'REVIEW');assert.equal(calls,2);

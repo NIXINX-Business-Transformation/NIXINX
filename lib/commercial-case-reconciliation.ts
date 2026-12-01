@@ -30,18 +30,18 @@ export async function findCommercialCaseEvidence(config:Config,source:Source,sen
   const actual=obj(await jsm.json());
   if(!actual||actual.issueKey!==row.key||String(actual.issueId)!==row.id){console.warn('[CRM_PILOT] RECONCILIATION_JSM_ID_REJECTED');return review();}
   if(!matchesCommercialRequestMetadata(actual)){
-   // A missing request type in the JSM point response is not a mismatch.
-   // Only the synthetic pilot may corroborate it through Jira's explicit
-   // Customer Request Type field on a second exact issue read. The JSM
-   // response must independently establish the exact issue and service desk.
+   // The prior same-token proof (scripts/jira-readonly-proof.mjs) established
+   // that JSM can omit metadata while Jira's explicit Customer Request Type
+   // field supplies the binding. For the exact synthetic pilot, corroborate
+   // omissions with a fresh immutable-ID read; never accept contradictions.
    const valid=(v:unknown)=>v==='1'||v===1;
    const consistent=(flat:string,nested:string)=>{
     const v=actual[flat],n=actual[nested];
     return (v===undefined||valid(v))&&(n===undefined||valid(obj(n)?.id));
    };
-   const deskVerified=valid(actual.serviceDeskId)||valid(obj(actual.serviceDesk)?.id);
+   const deskMissing=actual.serviceDeskId===undefined&&actual.serviceDesk===undefined;
    const typeMissing=actual.requestTypeId===undefined&&actual.requestType===undefined;
-   if(!deskVerified||!typeMissing||!consistent('serviceDeskId','serviceDesk')||!consistent('requestTypeId','requestType')){
+   if((!deskMissing&&!typeMissing)||!consistent('serviceDeskId','serviceDesk')||!consistent('requestTypeId','requestType')){
     console.warn('[CRM_PILOT] RECONCILIATION_JSM_METADATA_CONFLICT');return review();
    }
    const pilot=process.env.CRM_PILOT_CASE;
