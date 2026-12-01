@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {createCommercialStageMapping} from '../lib/commercial-stage-mapping.mjs';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
@@ -123,4 +124,45 @@ test('exact synthetic close sends only approved resolution and verifies it from 
   assert.equal(result.status,scenario==='ok'?'APPLIED':scenario==='wrong-resolution'?'REVIEW':'DENIED');assert.equal(writes,['ok','wrong-resolution'].includes(scenario)?1:0);
  }
  for(const patch of [{expectedResolutionId:'10001'},{expectedState:'OPEN'},{transitionId:'31'}])assert.equal((await execute(cfg,lead,{...close,...patch},async()=>true,async()=>{throw Error('unexpected read')})).status,'DENIED');
+});
+
+// CRM-E02 candidate, using isolated options and an explicit per-case policy.
+const fixtureStageLabels = Object.fromEntries(
+ ['prospect','contact','opportunity','proposal','client','not_converted'].map(stage =>
+  [stage, 'nixinx-crm-stage-fixture-' + stage.replace('_','-')])
+);
+test('commercial stage comes only from the explicit label mapping', () => {
+ const mapping = createCommercialStageMapping(fixtureStageLabels);
+ for (const stage of Object.keys(fixtureStageLabels)) {
+  assert.equal(mapping.read(['regional', fixtureStageLabels[stage]]), stage);
+ }
+ assert.equal(mapping.read(['DONE','lead','client']), null);
+ assert.equal(mapping.read([]), null);
+ assert.throws(() => mapping.read(null), /UNAVAILABLE/);
+ for (const labels of [
+  ['nixinx-crm-stage-unknown'], [fixtureStageLabels.client.toUpperCase()],
+  [fixtureStageLabels.client, fixtureStageLabels.contact], [fixtureStageLabels.client,fixtureStageLabels.client]
+ ]) assert.throws(() => mapping.read(labels), /UNAVAILABLE/);
+ for (const invalid of [undefined, {}, {...fixtureStageLabels, contact:fixtureStageLabels.client},
+  {...fixtureStageLabels, prospect:'customer'}, {...fixtureStageLabels, closed:'extra'}]) {
+  assert.throws(() => createCommercialStageMapping(invalid), /MAPPING_INVALID/);
+ }
+});
+test('stage plan preserves other labels and the Jira workflow and requires the expected stage and target authority', () => {
+ const mapping = createCommercialStageMapping(fixtureStageLabels);
+ const labels = Object.freeze(['region-east',fixtureStageLabels.prospect,'existing-tag']);
+ const change = {labels, expected:'prospect', target:'contact', allowedTargets:['contact']};
+ assert.deepEqual(mapping.plan(change), {
+  status:'PLANNED', update:{labels:[{remove:fixtureStageLabels.prospect},{add:fixtureStageLabels.contact}]}
+ });
+ assert.deepEqual(mapping.plan({...change, labels:['region-east'], expected:null}), {
+  status:'PLANNED', update:{labels:[{add:fixtureStageLabels.contact}]}
+ });
+ assert.deepEqual(mapping.plan({...change, expected:'proposal'}), {status:'CONFLICT'});
+ assert.deepEqual(mapping.plan({...change, labels:[fixtureStageLabels.contact]}), {status:'CONFLICT'});
+ assert.deepEqual(mapping.plan({...change, expected:'contact', labels:[fixtureStageLabels.contact]}), {status:'UNCHANGED'});
+ for (const denied of [{allowedTargets:[]},{allowedTargets:undefined},{target:'DONE'},{target:'client'}]) {
+  assert.deepEqual(mapping.plan({...change,...denied}), {status:'DENIED'});
+ }
+ assert.throws(() => mapping.plan({...change, labels:['nixinx-crm-stage-unmapped']}), /UNAVAILABLE/);
 });
