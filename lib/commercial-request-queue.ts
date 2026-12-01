@@ -120,7 +120,7 @@ export async function executeCommercialTransitionCandidate(config:Config,binding
   const selected=transitions.find(row=>row.id===intent.transitionId);
   if(!selected||selected.targetState==='UNKNOWN'||selected.targetState===record.state||(intent.expectedTargetState!==undefined&&selected.targetState!==intent.expectedTargetState))return {status:'DENIED'};
   if(closing){
-   if(!selected.hasScreen||selected.requiredFields.length!==1||selected.requiredFields[0]!=='resolution'||!selected.resolutionSetAllowed||!selected.resolutionOptions.some(row=>row.id===intent.expectedResolutionId&&row.name==='Listo'))return {status:'DENIED'};
+   if(!selected.hasScreen||selected.requiredFields.length!==1||selected.requiredFields[0]!=='resolution'||!selected.resolutionSetAllowed||!selected.resolutionOptions.some(row=>row.id===intent.expectedResolutionId))return {status:'DENIED'};
   }else if(selected.hasScreen||selected.requiredFields.length)return {status:'DENIED'};
   const current=await readCommercialCaseDetail(config,binding,send);
   if(current.state!==record.state||current.updated!==record.updated)return {status:'STALE'};
