@@ -159,7 +159,7 @@ export function createCommercialPilotTransitionWriter(options:PilotTransitionOpt
  const {pilot,app,authorizePilotWrite}=options;
  const scoped=(source:Source,data:Readonly<FirebaseFirestore.DocumentData>)=>source.collection==='marketing_leads'&&source.kind==='lead'&&source.id===pilot.sourceId&&data.qaFixture===pilot.sourceId&&data.jiraCase?.reference===pilot.reference&&data.jiraCase?.issueKey===pilot.key;
  return async(intent:PilotTransitionIntent)=>{
-  if(!intent||intent.operation!=='case.transition.execute'||intent.key!==pilot.key||intent.transitionId!=='11'||intent.expectedState!=='OPEN'||typeof authorizePilotWrite!=='function')return {status:'DENIED'} as const;
+  if(!intent||intent.operation!=='case.transition.execute'||intent.key!==pilot.key||intent.transitionId!=='21'||intent.expectedState!=='IN_PROGRESS'||typeof authorizePilotWrite!=='function')return {status:'DENIED'} as const;
   try{
    if(await authorizePilotWrite(intent)!==true)return {status:'DENIED'} as const;
    const sourcePolicy:Options['authorizeSource']=async(identity,source,data)=>scoped(source,data)&&await options.authorizeCaseRead(identity,source,data)===true&&await options.authorizeTransitionRead(identity,source,data)===true;
@@ -174,7 +174,7 @@ export function createCommercialPilotTransitionWriter(options:PilotTransitionOpt
     return !!(snap.exists&&data&&verifyCurrentSource(source,data)&&object(b)&&b.schemaVersion===1&&b.status==='LINKED'&&b.category==='lead'&&b.issueKey===binding.key&&b.issueId===binding.issueId&&b.reference===binding.reference&&typeof b.attempt==='string'&&attemptPattern.test(b.attempt)&&await sourcePolicy(intent.identity,source,data)&&await authorizePilotWrite(intent)===true);
    };
    let reserved=false;
-   const result=await executeCommercialTransitionCandidate(await options.getJiraConfig(),binding,{transitionId:intent.transitionId,expectedState:intent.expectedState,expectedUpdated:intent.expectedUpdated,expectedTargetState:'IN_PROGRESS'},reauthorize,fetch,async()=>{
+   const result=await executeCommercialTransitionCandidate(await options.getJiraConfig(),binding,{transitionId:intent.transitionId,expectedState:intent.expectedState,expectedUpdated:intent.expectedUpdated,expectedTargetState:'DONE',expectedResolutionId:'10000'},reauthorize,fetch,async()=>{
     reserved=await options.reservePilotWrite(intent);return reserved;
    });
    if(reserved){try{if(await options.finalizePilotWrite(intent,result.status)!==true)return {status:'REVIEW'} as const;}catch{return {status:'REVIEW'} as const;}}

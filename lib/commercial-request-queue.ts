@@ -38,7 +38,7 @@ export async function readCommercialQueue(config:Config,token?:string,send:typeo
 }
 
 // Read-only workflow metadata for an already authorized operator; no transition execution.
-export type QueueTransition={id:string;name:string;targetStatusId:string;targetState:QueueState;hasScreen:boolean;requiredFields:string[];resolutionOptions:{id:string;name:string}[]};
+export type QueueTransition={id:string;name:string;targetStatusId:string;targetState:QueueState;hasScreen:boolean;requiredFields:string[];resolutionOptions:{id:string;name:string}[];resolutionSetAllowed:boolean};
 export async function readCommercialTransitions(config:Config,key:string,send:typeof fetch=fetch):Promise<QueueTransition[]>{
  validateConfig(config);
  if(typeof key!=='string'||key.length>64||!new RegExp('^'+config.projectKey+'-[1-9][0-9]*$').test(key))throw Error('JIRA_INVALID_ISSUE_KEY');
@@ -70,8 +70,10 @@ async function readTransitionMetadata(config:Config,key:string,send:typeof fetch
   // Never treat a screen with absent metadata as a screen-free transition.
   if(row.hasScreen&&row.fields===undefined)throw Error('JIRA_INVALID_RESPONSE');
   const resolutionOptions:{id:string;name:string}[]=[];
+  let resolutionSetAllowed=false;
   if(fields.resolution!==undefined){
    const field=object(fields.resolution);
+   resolutionSetAllowed=Array.isArray(field.operations)&&field.operations.includes('set');
    if(!Array.isArray(field.allowedValues)||field.allowedValues.length>100)throw Error('JIRA_INVALID_RESPONSE');
    for(const value of field.allowedValues){
     const opt=object(value);
@@ -80,19 +82,20 @@ async function readTransitionMetadata(config:Config,key:string,send:typeof fetch
    }
    if(field.required&&!resolutionOptions.length)throw Error('JIRA_INVALID_RESPONSE');
   }
-  return {available:row.isAvailable!==false,item:{id:row.id,name:row.name,targetStatusId:target.id,targetState:queueState(config.projectKey,target.id),hasScreen:row.hasScreen,requiredFields,resolutionOptions}};
+  return {available:row.isAvailable!==false,item:{id:row.id,name:row.name,targetStatusId:target.id,targetState:queueState(config.projectKey,target.id),hasScreen:row.hasScreen,requiredFields,resolutionOptions,resolutionSetAllowed}};
  }).filter(x=>x.available).map(x=>x.item);
 }
 
 // Read the exact, independently authorized case by immutable issue ID. Do not
 // return raw Jira names, descriptions, comments, source IDs, or customer data.
-export async function readCommercialCaseDetail(config:Config,binding:Readonly<{key:string;issueId:string;reference:string;category:string}>,send:typeof fetch=fetch){
+export async function readCommercialCaseDetail(config:Config,binding:Readonly<{key:string;issueId:string;reference:string;category:string}>,send:typeof fetch=fetch,expectedResolutionId?:string){
  validateConfig(config);
  if(!binding||!/^DEV-[1-9][0-9]{0,19}$/.test(binding.key)||!/^[1-9][0-9]{0,19}$/.test(binding.issueId)||!/^NXCASE-V1-[a-f0-9]{64}$/.test(binding.reference)||!['lead','support','claim','cancellation'].includes(binding.category))throw Error('JIRA_INVALID_BINDING');
- const response=await send(site+'/rest/api/3/issue/'+encodeURIComponent(binding.issueId)+'?fields=summary,status,updated,project,issuetype,customfield_10010',{method:'GET',headers:{Authorization:config.authorization,Accept:'application/json'},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)}).catch(()=>{throw Error('JIRA_UNAVAILABLE');});
+ const response=await send(site+'/rest/api/3/issue/'+encodeURIComponent(binding.issueId)+'?fields=summary,status,updated,project,issuetype,customfield_10010'+(expectedResolutionId!==undefined?',resolution':''),{method:'GET',headers:{Authorization:config.authorization,Accept:'application/json'},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)}).catch(()=>{throw Error('JIRA_UNAVAILABLE');});
  if(!response.ok)throw Error('JIRA_UNAVAILABLE');
  const row=object(await response.json().catch(()=>{throw Error('JIRA_INVALID_RESPONSE');})),fields=object(row.fields),project=object(fields.project),type=object(fields.issuetype),status=object(fields.status),request=object(object(fields.customfield_10010).requestType);
  if(row.id!==binding.issueId||row.key!==binding.key||project.key!=='DEV'||project.id!=='10000'||type.id!=='10001'||String(request.id)!=='1'||String(request.serviceDeskId)!=='1'||String(request.issueTypeId)!=='10001'||fields.summary!=='NIXINX '+binding.category+' '+binding.reference||typeof status.id!=='string'||!/^\d{1,20}$/.test(status.id)||typeof fields.updated!=='string'||fields.updated.length>64||!Number.isFinite(Date.parse(fields.updated)))throw Error('JIRA_INVALID_RESPONSE');
+ if(expectedResolutionId!==undefined&&(expectedResolutionId!=='10000'||object(fields.resolution).id!==expectedResolutionId))throw Error('JIRA_RESOLUTION_READBACK_MISMATCH');
  return Object.freeze({key:binding.key,category:binding.category,state:queueState('DEV',status.id),updated:new Date(fields.updated).toISOString()});
 }
 
@@ -101,21 +104,24 @@ export async function readCommercialCaseDetail(config:Config,binding:Readonly<{k
 // operation and current original source; a read grant is never a write grant.
 // Jira remains the workflow authority. No automatic retry after a POST.
 type TransitionBinding=Parameters<typeof readCommercialCaseDetail>[1];
-type TransitionIntent=Readonly<{transitionId:string;expectedState:QueueState;expectedUpdated:string;expectedTargetState?:QueueState}>;
+type TransitionIntent=Readonly<{transitionId:string;expectedState:QueueState;expectedUpdated:string;expectedTargetState?:QueueState;expectedResolutionId?:string}>;
 type TransitionResult={status:'APPLIED';record:Awaited<ReturnType<typeof readCommercialCaseDetail>>}|{status:'DENIED'|'STALE'|'UNAVAILABLE'|'REVIEW'};
 export async function executeCommercialTransitionCandidate(config:Config,binding:TransitionBinding,intent:TransitionIntent,authorizeWrite:()=>Promise<boolean>,send:typeof fetch=fetch,reserveWrite?:()=>Promise<boolean>):Promise<TransitionResult>{
  let submitted=false;
  try{
   validateConfig(config);
   if(typeof authorizeWrite!=='function'||!intent||typeof intent.transitionId!=='string'||! /^[1-9][0-9]{0,19}$/.test(intent.transitionId)||!['OPEN','IN_PROGRESS','WAITING','ESCALATED','DONE'].includes(intent.expectedState)||typeof intent.expectedUpdated!=='string'||!Number.isFinite(Date.parse(intent.expectedUpdated)))return {status:'DENIED'};
+  const closing=intent.expectedResolutionId!==undefined;
+  if(closing&&(binding.key!=='DEV-2'||binding.category!=='lead'||intent.transitionId!=='21'||intent.expectedState!=='IN_PROGRESS'||intent.expectedTargetState!=='DONE'||intent.expectedResolutionId!=='10000'))return {status:'DENIED'};
   if(await authorizeWrite()!==true)return {status:'DENIED'};
   const record=await readCommercialCaseDetail(config,binding,send);
   if(record.state!==intent.expectedState||record.updated!==intent.expectedUpdated)return {status:'STALE'};
   const transitions=await readCommercialTransitionsById(config,binding.issueId,send);
   const selected=transitions.find(row=>row.id===intent.transitionId);
-  // First increment only: no screen, no required input, no unknown target.
-  // Closing with required resolution is a separate workflow-specific increment.
-  if(!selected||selected.hasScreen||selected.requiredFields.length||selected.targetState==='UNKNOWN'||selected.targetState===record.state||(intent.expectedTargetState!==undefined&&selected.targetState!==intent.expectedTargetState))return {status:'DENIED'};
+  if(!selected||selected.targetState==='UNKNOWN'||selected.targetState===record.state||(intent.expectedTargetState!==undefined&&selected.targetState!==intent.expectedTargetState))return {status:'DENIED'};
+  if(closing){
+   if(!selected.hasScreen||selected.requiredFields.length!==1||selected.requiredFields[0]!=='resolution'||!selected.resolutionSetAllowed||!selected.resolutionOptions.some(row=>row.id===intent.expectedResolutionId&&row.name==='Listo'))return {status:'DENIED'};
+  }else if(selected.hasScreen||selected.requiredFields.length)return {status:'DENIED'};
   const current=await readCommercialCaseDetail(config,binding,send);
   if(current.state!==record.state||current.updated!==record.updated)return {status:'STALE'};
   if(await authorizeWrite()!==true)return {status:'DENIED'};
@@ -125,9 +131,9 @@ export async function executeCommercialTransitionCandidate(config:Config,binding
    if(await authorizeWrite()!==true)return {status:'DENIED'};
   }
   submitted=true;
-  const response=await send(site+'/rest/api/3/issue/'+encodeURIComponent(binding.issueId)+'/transitions',{method:'POST',headers:{Authorization:config.authorization,Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({transition:{id:selected.id}}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
+  const response=await send(site+'/rest/api/3/issue/'+encodeURIComponent(binding.issueId)+'/transitions',{method:'POST',headers:{Authorization:config.authorization,Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({transition:{id:selected.id},...(closing?{fields:{resolution:{id:intent.expectedResolutionId}}}:{})}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
   if(response.status!==204)return {status:'REVIEW'};
-  const after=await readCommercialCaseDetail(config,binding,send);
+  const after=await readCommercialCaseDetail(config,binding,send,intent.expectedResolutionId);
   return after.state===selected.targetState&&after.updated!==current.updated?{status:'APPLIED',record:after}:{status:'REVIEW'};
  }catch{return {status:submitted?'REVIEW':'UNAVAILABLE'};}
 }
