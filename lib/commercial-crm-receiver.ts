@@ -3,7 +3,7 @@ import 'server-only';
 import type {App} from 'firebase-admin/app';
 import {createCommercialCrmAuthorization} from './commercial-crm-authorization';
 import {createCrmTransportStore} from './commercial-crm-transport-store';
-import {createCommercialBindingResolver,createCommercialCaseReader,createCommercialOriginalSourcePolicy,createCommercialPilotTransitionWriter,type PilotTransitionIntent} from './commercial-crm-binding-resolver';
+import {createCommercialBindingResolver,createCommercialCaseReader,createCommercialOriginalSourcePolicy,createCommercialPilotTransitionWriter,type PilotTransitionIntent,type PilotReadEvidence} from './commercial-crm-binding-resolver';
 import {getCommercialJiraConfig} from './commercial-jira-oauth';
 import {describeCommercialCase} from './commercial-case-intake';
 import {readCommercialQueue} from './commercial-request-queue';
@@ -42,8 +42,11 @@ export function createCommercialCrmReceiver({app,enabled,privacyVerified,transpo
  return async (request:Request)=>{
   const requestAuth=auth.beginRequest();
   const shared={app,getJiraConfig:getCommercialJiraConfig};
-  const resolveAuthorizedBinding=createCommercialBindingResolver({...shared,parallelPilotRead:scoped,authorizeSource:requestAuth.authorizeQueueSource});
-  const readCase=createCommercialCaseReader({...shared,parallelPilotRead:scoped,enabled,privacyVerified:privacyAllowed,authorizeCaseRead:requestAuth.authorizeCaseRead,authorizeTransitionRead:requestAuth.authorizeTransitionRead});
+  // Fresh holder confined to this HTTP request and configured synthetic scope.
+  // Do not pass it to the write adapter or retain it between requests.
+  const pilotReadEvidence:PilotReadEvidence|undefined=scope?{scope}:undefined;
+  const resolveAuthorizedBinding=createCommercialBindingResolver({...shared,parallelPilotRead:scoped,pilotReadEvidence,authorizeSource:requestAuth.authorizeQueueSource});
+  const readCase=createCommercialCaseReader({...shared,parallelPilotRead:scoped,pilotReadEvidence,enabled,privacyVerified:privacyAllowed,authorizeCaseRead:requestAuth.authorizeCaseRead,authorizeTransitionRead:requestAuth.authorizeTransitionRead});
   const writePolicy=scope&&typeof authorizePilotWrite==='function'?async(intent:PilotTransitionIntent)=>intent.key===scope.key&&intent.transitionId==='21'&&intent.expectedState==='IN_PROGRESS'&&await requestAuth.authorizeCaseOperation({identity:intent.identity,key:intent.key,operation:'case.read'})===true&&await requestAuth.authorizeCaseOperation({identity:intent.identity,key:intent.key,operation:'case.transitions.read'})===true&&canExecuteApprovedPilotWrite({scope:process.env.CRM_PILOT_CASE,identity:intent.identity,operators:await requestAuth.loadCommercialOperators(),intent})&&await authorizePilotWrite(intent)===true:undefined;
   const writer=scope&&writePolicy?createCommercialPilotTransitionWriter({...shared,pilot:scope,authorizeCaseRead:requestAuth.authorizeCaseRead,authorizeTransitionRead:requestAuth.authorizeTransitionRead,authorizePilotWrite:writePolicy,reservePilotWrite:intent=>store.reservePilotTransition({identity:intent.identity,reference:scope.reference,transitionId:intent.transitionId,expiresAt:PILOT_WRITE_EXPIRES/1000}),finalizePilotWrite:(intent,status)=>store.finalizePilotTransition({identity:intent.identity,reference:scope.reference,transitionId:intent.transitionId,status})}):undefined;
   const handler=createCrmQueueHttpHandler({enabled,privacyVerified:privacyAllowed,pilotWorkspaceKey:scope?.key,deps:{

@@ -11,6 +11,12 @@ type Identity=Readonly<{projectId:string;uid:string;issuer:string;subject:string
 type Category=Source['kind'];
 type Input={identity:Identity;key:string;reference:string;category:Category};
 type Binding=Readonly<{key:string;issueId:string;reference:string;category:Category}>;
+// Internal request-local evidence only. The receiver allocates a fresh holder
+// for each scoped request; never persist or reuse it across requests or writes.
+export type PilotReadEvidence={
+ scope:Readonly<{key:string;sourceId:string;reference:string}>;
+ verified?:Readonly<{identity:Identity;sourceId:string;attempt:string;binding:Binding}>;
+};
 type Options={
  app:App;
  // Explicit per-source authorization, evaluated against current original data.
@@ -18,6 +24,7 @@ type Options={
  // Trusted existing Comercial OAuth config, obtained only after authorization.
  getJiraConfig:()=>Promise<Config>;
  parallelPilotRead?:boolean;
+ pilotReadEvidence?:PilotReadEvidence;
 };
 // Monotonic phase timing; values are never customer data.
 async function timedRead<T>(phase:string,task:()=>Promise<T>):Promise<T>{
@@ -41,7 +48,7 @@ function verifyCurrentSource(source:Source,data:FirebaseFirestore.DocumentData):
  return data.kind===source.kind&&typeof data.uid==='string'&&data.uid.length>0;
 }
 
-function createResolver({app,authorizeSource,getJiraConfig,parallelPilotRead=false}:Options){
+function createResolver({app,authorizeSource,getJiraConfig,parallelPilotRead=false,pilotReadEvidence}:Options){
  if(app.options.projectId!=='nixinx-bt'||typeof authorizeSource!=='function'||typeof getJiraConfig!=='function')throw Error('BINDING_RESOLVER_UNCONFIGURED');
  const db=getFirestore(app);
  return async ({identity,key,reference,category}:Omit<Input,'reference'|'category'>&Partial<Pick<Input,'reference'|'category'>>,keyOnly:boolean):Promise<Binding|null>=>{
@@ -75,10 +82,25 @@ function createResolver({app,authorizeSource,getJiraConfig,parallelPilotRead=fal
   const data=current.data(),b=data?.jiraCase;
   if(!current.exists||!data||!verifyCurrentSource(source,data)||!object(b)||b.schemaVersion!==1||b.status!=='LINKED'||b.reference!==reference||b.category!==category||b.issueKey!==key||typeof b.issueId!=='string'||!issueIdPattern.test(b.issueId)||typeof b.attempt!=='string'||!attemptPattern.test(b.attempt)){console.warn('[CRM_PILOT] SOURCE_BINDING_INVALID');return null;}
   if(await timedRead('SOURCE_POLICY',()=>authorizeSource(identity,source,data))!==true){console.warn('[CRM_PILOT] SOURCE_POLICY_REJECTED');return null;}
-  // Reuse existing read-only Jira reconciliation, including immutable issue ID,
-  // project/desk/type evidence. No new Jira query implementation.
+  // A composed pilot read already proved the exact same immutable Jira
+  // binding while authorizing the queue. The separate case path above STILL
+  // checks fresh uniqueness across all source collections, exact original,
+  // and case/transition purpose. Only reuse the immutable proof, not any
+  // source authorization or state. The case reader still reads exact Jira
+  // detail and brackets transition metadata with fresh detail readback.
+  const scopedEvidence=parallelPilotRead&&pilotReadEvidence&&source.collection==='marketing_leads'&&source.kind==='lead'&&pilotReadEvidence.scope.key===key&&pilotReadEvidence.scope.sourceId===source.id&&pilotReadEvidence.scope.reference===reference?pilotReadEvidence:undefined;
+  const binding=Object.freeze({key,issueId:b.issueId,reference,category});
+  const prior=scopedEvidence?.verified;
+  if(keyOnly&&prior){
+   if(prior.identity!==identity||prior.sourceId!==source.id||prior.attempt!==b.attempt||prior.binding.key!==key||prior.binding.reference!==reference||prior.binding.issueId!==b.issueId||prior.binding.category!==category)return null;
+   console.info('[CRM_TIMING]','JIRA_RECONCILE_REUSED',0);
+   return binding;
+  }
   const evidence=await timedRead('JIRA_RECONCILE',async()=>findCommercialCaseEvidence(await getJiraConfig(),source,fetch,parallelPilotRead));
-  if(evidence.status==='CANDIDATE'&&evidence.issueKey===key&&evidence.issueId===b.issueId&&evidence.reference===reference)return Object.freeze({key,issueId:b.issueId,reference,category});
+  if(evidence.status==='CANDIDATE'&&evidence.issueKey===key&&evidence.issueId===b.issueId&&evidence.reference===reference){
+   if(!keyOnly&&scopedEvidence)scopedEvidence.verified=Object.freeze({identity,sourceId:source.id,attempt:b.attempt,binding});
+   return binding;
+  }
   console.warn('[CRM_PILOT] JIRA_EVIDENCE_REJECTED');return null;
  };
 }
