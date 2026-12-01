@@ -27,7 +27,7 @@ export function createCommercialCrmReceiver({app,enabled,privacyVerified,transpo
     app?.options.projectId!=='nixinx-bt'||!sourceAllowed)throw Error('CRM_RECEIVER_UNAVAILABLE');
  const originalPolicy=createCommercialOriginalSourcePolicy({app,sourceEvidenceVerified:sourceAllowed});
  const authorizeOriginalSource:Parameters<typeof createCommercialCrmAuthorization>[0]['authorizeOriginalSource']=async input=>{
-  if(scope&&(input.key!==scope.key||input.source.collection!=='marketing_leads'||input.source.kind!=='lead'||input.source.id!==scope.sourceId||input.data.qaFixture!==scope.sourceId||input.data.jiraCase?.reference!==scope.reference))return false;
+  if(scope&&(input.key!==scope.key||input.source.collection!=='marketing_leads'||input.source.kind!=='lead'||input.source.id!==scope.sourceId||input.data.qaFixture!==scope.sourceId||input.data.jiraCase?.reference!==scope.reference)){console.warn('[CRM_PILOT] SOURCE_SCOPE_REJECTED');return false;}
   return originalPolicy(input);
  };
  const auth=createCommercialCrmAuthorization({enabled,privacyVerified:privacyAllowed,authorizeOriginalSource});
@@ -40,7 +40,10 @@ export function createCommercialCrmReceiver({app,enabled,privacyVerified,transpo
   const handler=createCrmQueueHttpHandler({enabled,privacyVerified:privacyAllowed,deps:{
    ...requestAuth,...store,getJiraConfig:getCommercialJiraConfig,
    readQueue:(config,token)=>readCommercialQueue(config,token,fetch,scope?.key),
-   resolveAuthorizedBinding:input=>scope&&(input.key!==scope.key||input.reference!==scope.reference||input.category!=='lead')?Promise.resolve(false):resolveAuthorizedBinding(input),
+   resolveAuthorizedBinding:input=>{
+    if(scope&&(input.key!==scope.key||input.reference!==scope.reference||input.category!=='lead')){console.warn('[CRM_PILOT] QUEUE_SCOPE_REJECTED');return Promise.resolve(false);}
+    return resolveAuthorizedBinding(input);
+   },
    readCase:input=>scope&&input.key!==scope.key?Promise.resolve({status:'DENIED'}):readCase(input)
   }});
   return handler(request);

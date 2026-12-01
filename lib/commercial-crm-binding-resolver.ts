@@ -48,7 +48,7 @@ function createResolver({app,authorizeSource,getJiraConfig}:Options){
   // For a detail request the caller supplies only a key; derive category and
   // reference from the original source rather than trusting client input.
   const [keys,initialRefs]=await Promise.all([lookup('jiraCase.issueKey',key),keyOnly?Promise.resolve(null):lookup('jiraCase.reference',reference!)]);
-  if(keys.length!==1)return null;
+  if(keys.length!==1){console.warn('[CRM_PILOT] SOURCE_KEY_NOT_UNIQUE');return null;}
   const {collection,doc}=keys[0];
   if(keyOnly){
    const data=doc.data();
@@ -60,19 +60,20 @@ function createResolver({app,authorizeSource,getJiraConfig}:Options){
   }
   if(!category||typeof reference!=='string'||!referencePattern.test(reference))return null;
   const refs=initialRefs??await lookup('jiraCase.reference',reference);
-  if(refs.length!==1||refs[0].collection!==collection||refs[0].doc.id!==doc.id)return null;
+  if(refs.length!==1||refs[0].collection!==collection||refs[0].doc.id!==doc.id){console.warn('[CRM_PILOT] SOURCE_REFERENCE_NOT_UNIQUE');return null;}
   const source=sourceFor(collection,doc.id,category);
-  if(!source)return null;
-  try{if(describeCommercialCase(source).reference!==reference)return null;}catch{return null;}
+  if(!source){console.warn('[CRM_PILOT] SOURCE_CATEGORY_REJECTED');return null;}
+  try{if(describeCommercialCase(source).reference!==reference){console.warn('[CRM_PILOT] SOURCE_REFERENCE_REJECTED');return null;}}catch{console.warn('[CRM_PILOT] SOURCE_REFERENCE_INVALID');return null;}
   // Re-read exact original after candidate lookup; do not return any data.
   const current=await doc.ref.get();
   const data=current.data(),b=data?.jiraCase;
-  if(!current.exists||!data||!verifyCurrentSource(source,data)||!object(b)||b.schemaVersion!==1||b.status!=='LINKED'||b.reference!==reference||b.category!==category||b.issueKey!==key||typeof b.issueId!=='string'||!issueIdPattern.test(b.issueId)||typeof b.attempt!=='string'||!attemptPattern.test(b.attempt))return null;
-  if(await authorizeSource(identity,source,data)!==true)return null;
+  if(!current.exists||!data||!verifyCurrentSource(source,data)||!object(b)||b.schemaVersion!==1||b.status!=='LINKED'||b.reference!==reference||b.category!==category||b.issueKey!==key||typeof b.issueId!=='string'||!issueIdPattern.test(b.issueId)||typeof b.attempt!=='string'||!attemptPattern.test(b.attempt)){console.warn('[CRM_PILOT] SOURCE_BINDING_INVALID');return null;}
+  if(await authorizeSource(identity,source,data)!==true){console.warn('[CRM_PILOT] SOURCE_POLICY_REJECTED');return null;}
   // Reuse existing read-only Jira reconciliation, including immutable issue ID,
   // project/desk/type evidence. No new Jira query implementation.
   const evidence=await findCommercialCaseEvidence(await getJiraConfig(),source);
-  return evidence.status==='CANDIDATE'&&evidence.issueKey===key&&evidence.issueId===b.issueId&&evidence.reference===reference?Object.freeze({key,issueId:b.issueId,reference,category}):null;
+  if(evidence.status==='CANDIDATE'&&evidence.issueKey===key&&evidence.issueId===b.issueId&&evidence.reference===reference)return Object.freeze({key,issueId:b.issueId,reference,category});
+  console.warn('[CRM_PILOT] JIRA_EVIDENCE_REJECTED');return null;
  };
 }
 
