@@ -62,7 +62,7 @@ test('requests explicit JSM expansions when default representation omits request
 });
 
 
-test('synthetic pilot only: missing point metadata requires unique positive filtered JSM evidence',async()=>{
+test('synthetic pilot only: exact JSM identity and desk plus explicit request-type readback',async()=>{
  const pilotSource={collection:'marketing_leads',id:'fixture0000000000000',kind:'lead'};
  const p=intake.describeCommercialCase(pilotSource);
  const pilotRow={...row,fields:{...row.fields,summary:p.summary}};
@@ -70,22 +70,24 @@ test('synthetic pilot only: missing point metadata requires unique positive filt
  process.env.CRM_PILOT_CASE='DEV-12:'+pilotSource.id;
  try{
   const partial={issueKey:'DEV-12',issueId:'123',serviceDeskId:'1'};
-  const full={...partial,requestTypeId:'1'};
-  const page=values=>({start:0,size:values.length,isLastPage:true,values});
+  const altered=patch=>({...pilotRow,fields:{...pilotRow.fields,...patch}});
   let calls=0;
-  const invoke=async(point,filtered)=>{calls=0;return find(cfg,pilotSource,async(url,opt)=>{
+  const invoke=async(point,exact)=>{calls=0;return find(cfg,pilotSource,async(url,opt)=>{
    if(++calls===1)return json({isLast:true,issues:[pilotRow]});
    if(calls===2)return json(point);
    const u=new URL(url);assert.equal(opt.method,'GET');assert.equal(opt.body,undefined);
-   assert.equal(u.pathname.endsWith('/rest/servicedeskapi/request'),true);
-   assert.deepEqual(Object.fromEntries(u.searchParams),{serviceDeskId:'1',requestTypeId:'1',searchTerm:p.reference,start:'0',limit:'2'});
-   return json(filtered);
+   assert.equal(u.pathname.endsWith('/rest/api/3/issue/123'),true);
+   assert.equal(u.searchParams.get('fields'),'summary,project,issuetype,customfield_10010');
+   return exact instanceof Response?exact:json(exact);
   });};
-  assert.equal((await invoke(partial,page([full]))).status,'CANDIDATE');assert.equal(calls,3);
-  for(const bad of [page([]),page([full,full]),{...page([full]),isLastPage:false},page([partial]),page([{...full,requestTypeId:'2'}]),page([{...full,issueId:'999'}]),page([{...full,issueKey:'DEV-99'}])]){
+  assert.equal((await invoke(partial,pilotRow)).status,'CANDIDATE');assert.equal(calls,3);
+  assert.equal((await invoke({issueKey:'DEV-12',issueId:'123',serviceDesk:{id:1}},pilotRow)).status,'CANDIDATE');assert.equal(calls,3);
+  for(const bad of [null,{...pilotRow,key:'DEV-99'},{...pilotRow,id:'999'},altered({summary:'different'}),altered({project:{key:'DEV',id:'2'}}),altered({issuetype:{id:'2'}}),altered({customfield_10010:undefined}),altered({customfield_10010:{requestType:{id:2,serviceDeskId:1,issueTypeId:10001}}}),altered({customfield_10010:{requestType:{id:1,serviceDeskId:2,issueTypeId:10001}}}),altered({customfield_10010:{requestType:{id:1,serviceDeskId:1,issueTypeId:2}}}),new Response('',{status:403})]){
    assert.equal((await invoke(partial,bad)).status,'REVIEW');assert.equal(calls,3);
   }
-  for(const bad of [{...partial,requestTypeId:'2'},{...partial,requestType:null},{...partial,serviceDeskId:'2'}]){assert.equal((await invoke(bad,page([full]))).status,'REVIEW');assert.equal(calls,2);}
-  delete process.env.CRM_PILOT_CASE;assert.equal((await invoke(partial,page([full]))).status,'REVIEW');assert.equal(calls,2);
+  for(const bad of [{...partial,requestTypeId:'2'},{...partial,requestType:null},{...partial,serviceDeskId:'2'},{issueKey:'DEV-12',issueId:'123'},{...partial,issueId:'999'},{...partial,serviceDesk:{id:2}}]){
+   assert.equal((await invoke(bad,pilotRow)).status,'REVIEW');assert.equal(calls,2);
+  }
+  delete process.env.CRM_PILOT_CASE;assert.equal((await invoke(partial,pilotRow)).status,'REVIEW');assert.equal(calls,2);
  }finally{if(saved===undefined)delete process.env.CRM_PILOT_CASE;else process.env.CRM_PILOT_CASE=saved;}
 });
