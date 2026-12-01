@@ -18,18 +18,18 @@ export async function findCommercialCaseEvidence(config:Config,source:Source,sen
  const headers={Authorization:config.authorization,Accept:'application/json'};
  try{
   const res=await send(base+'/rest/api/3/search/jql',{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({jql:'project = DEV AND summary ~ "\\"'+expected.reference+'\\"" ORDER BY key ASC',fields:['summary','project','issuetype','customfield_10010'],maxResults:25}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
-  if(!res.ok)return review();
+  if(!res.ok){console.warn('[CRM_PILOT] RECONCILIATION_SEARCH_HTTP',res.status);return review();}
   const page=obj(await res.json());
-  if(!page||page.isLast!==true||!Array.isArray(page.issues)||page.issues.length!==1||page.nextPageToken!==undefined)return review();
+  if(!page||page.isLast!==true||!Array.isArray(page.issues)||page.issues.length!==1||page.nextPageToken!==undefined){console.warn('[CRM_PILOT] RECONCILIATION_SEARCH_NOT_UNIQUE');return review();}
   const row=obj(page.issues[0]),fields=obj(row?.fields);
   const project=obj(fields?.project),issueType=obj(fields?.issuetype);
   const requestType=obj(obj(fields?.customfield_10010)?.requestType);
-  if(!row||typeof row.key!=='string'||!/^DEV-[1-9][0-9]{0,19}$/.test(row.key)||!id(row.id)||fields?.summary!==expected.summary||project?.key!=='DEV'||project?.id!=='10000'||issueType?.id!=='10001'||!requestType||String(requestType.id)!=='1'||String(requestType.serviceDeskId)!=='1'||String(requestType.issueTypeId)!=='10001')return review();
+  if(!row||typeof row.key!=='string'||!/^DEV-[1-9][0-9]{0,19}$/.test(row.key)||!id(row.id)||fields?.summary!==expected.summary||project?.key!=='DEV'||project?.id!=='10000'||issueType?.id!=='10001'||!requestType||String(requestType.id)!=='1'||String(requestType.serviceDeskId)!=='1'||String(requestType.issueTypeId)!=='10001'){console.warn('[CRM_PILOT] RECONCILIATION_JIRA_METADATA_REJECTED');return review();}
   const jsm=await send(base+'/rest/servicedeskapi/request/'+encodeURIComponent(row.key),{method:'GET',headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
-  if(!jsm.ok)return review();
+  if(!jsm.ok){console.warn('[CRM_PILOT] RECONCILIATION_JSM_HTTP',jsm.status);return review();}
   const actual=obj(await jsm.json());
-  if(!actual||actual.issueKey!==row.key||String(actual.issueId)!==row.id)return review();
-  if(!matchesCommercialRequestMetadata(actual))return review();
+  if(!actual||actual.issueKey!==row.key||String(actual.issueId)!==row.id){console.warn('[CRM_PILOT] RECONCILIATION_JSM_ID_REJECTED');return review();}
+  if(!matchesCommercialRequestMetadata(actual)){console.warn('[CRM_PILOT] RECONCILIATION_JSM_TYPE_REJECTED');return review();}
   return {status:'CANDIDATE',issueKey:row.key,issueId:row.id,reference:expected.reference};
- }catch{return review();}
+ }catch{console.warn('[CRM_PILOT] RECONCILIATION_FAILED');return review();}
 }
