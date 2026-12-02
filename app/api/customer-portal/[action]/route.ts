@@ -15,6 +15,7 @@ import {invoiceAdjustments} from '@/lib/commercial-invoice-adjustments';
 import { CONSENT_VERSION } from '@/lib/commercial-consents';
 import {notifySupportRequest} from '@/lib/commercial-support-notification';
 import {validNewOrganizationAcronym,normalizeOrganizationAcronym} from '@/lib/organization-acronym';
+import {buildApplicationPriceBindings} from '@/lib/commercial-contracted-items';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const cookie='__Host-nx-commercial', ttl=86400000;
@@ -84,12 +85,12 @@ async function webhook(req:NextRequest){
  let subscriptionId:string|null=null,paymentIntentId=s.payment_intent,invoiceAddress:unknown=null,initialInvoiceId:string|null=null;
  if(s.mode==='subscription'){
   const sub=await stripe('subscriptions/'+encodeURIComponent(s.subscription));
-  if(sub.customer!==s.customer||sub.metadata?.orderId!==orderId||typeof sub.id!=='string')return fail('PAYMENT_MISMATCH',409);
+  if(sub.customer!==s.customer||sub.metadata?.orderId!==orderId||sub.id!==s.subscription||!/^sub_[A-Za-z0-9_]+$/.test(sub.id))return fail('PAYMENT_MISMATCH',409);
   const invoices=await stripe('invoices?'+new URLSearchParams({subscription:sub.id,limit:'100'}));
   const initial=invoices.data.filter((v:any)=>v.billing_reason==='subscription_create');
   if(invoices.has_more||initial.length!==1)return fail('PAYMENT_MISMATCH',409);
   const invoice=initial[0];
-  if(invoice.status!=='paid'||invoice.billing_reason!=='subscription_create'||invoice.customer!==s.customer||invoice.subscription!==sub.id||invoice.amount_paid!==s.amount_total||invoice.currency!=='cad'||typeof invoice.payment_intent!=='string')return fail('PAYMENT_MISMATCH',409);
+  if(invoice.status!=='paid'||invoice.billing_reason!=='subscription_create'||invoice.customer!==s.customer||invoice.subscription!==sub.id||invoice.amount_paid!==s.amount_total||invoice.currency!=='cad'||typeof invoice.id!=='string'||!/^in_[A-Za-z0-9_]+$/.test(invoice.id)||typeof invoice.payment_intent!=='string'||!/^pi_[A-Za-z0-9_]+$/.test(invoice.payment_intent))return fail('PAYMENT_MISMATCH',409);
   subscriptionId=sub.id;paymentIntentId=invoice.payment_intent;invoiceAddress=invoice.customer_address;initialInvoiceId=invoice.id;
  }
  await db.runTransaction(async tx=>{
@@ -105,7 +106,7 @@ async function webhook(req:NextRequest){
    tx.update(ref,{status:'paid_review_test',stripeSubscriptionId:subscriptionId,stripePaymentIntentId:paymentIntentId,stripeInvoiceId:initialInvoiceId,amount:s.amount_total,taxAmount:s.total_details.amount_tax,paidAt:FieldValue.serverTimestamp(),fiscalReview:{status:'PENDING',reason:'BILLING_ADDRESS_MISMATCH_OR_UNVERIFIED',eventId:event.id,createdAt:FieldValue.serverTimestamp()}});
    return;
   }
-  tx.update(ref,{status:'paid_test',...(subscriptionId?{stripeSubscriptionId:subscriptionId,amount:s.amount_total,taxAmount:s.total_details.amount_tax}:{}),paidAt:FieldValue.serverTimestamp()});
+  tx.update(ref,{status:'paid_test',...(subscriptionId?{stripeSubscriptionId:subscriptionId,stripePaymentIntentId:paymentIntentId,stripeInvoiceId:initialInvoiceId,amount:s.amount_total,taxAmount:s.total_details.amount_tax}:{}),paidAt:FieldValue.serverTimestamp()});
   tx.create(out,{schemaVersion:1,requestId:orderId,environment:'sandbox',status:'PENDING_PROVISIONER',customer:order.profile,applicationIds:order.applicationIds,payment:{provider:'stripe',status:'paid',livemode:false,checkoutSessionId:id,paymentIntentId,eventId:event.id,amount:s.amount_total,currency:'cad'},createdAt:FieldValue.serverTimestamp()});
  });
  return result({received:true});
@@ -370,6 +371,7 @@ export async function POST(req:NextRequest,{params}:Ctx){
   }
   if(body.termsAccepted!==true||body.termsVersion!==CONSENT_VERSION)return fail('TERMS_REQUIRED',409);
   if(!confirmedDeclaredTaxAddress(body.billingAddressConfirmed,body.confirmedTaxPolicy,taxPolicy)||body.confirmedFiscalLine2!==declaredFiscalLine2)return fail('BILLING_ADDRESS_CONFIRMATION_REQUIRED',409);
+  const applicationPriceBindings=buildApplicationPriceBindings(selected);
   const customer=await billingCustomer(db,u.uid,profile,stripe,true);
   await verifyKnownCheckoutAddress(db,u.uid,customer,taxPolicy,declaredFiscalLine2);
   const orderId=createHash('sha256').update('sandbox-v1:'+u.uid+':'+applicationIds.join(',')).digest('hex'),ref=db.collection('commercial_orders').doc(orderId);
@@ -377,7 +379,7 @@ export async function POST(req:NextRequest,{params}:Ctx){
    const previous=await tx.get(db.collection('commercial_orders').where('uid','==',u.uid).limit(501));
    if(previous.size>500||previous.docs.some(d=>['paid_test','pending_test','paid_review_test'].includes(d.get('status'))&&Array.isArray(d.get('applicationIds'))&&d.get('applicationIds').some((id:string)=>applicationIds.includes(id))))throw Error('APPLICATION_ALREADY_ORDERED');
    const customerSnapshot={name:profile.name,company:profile.company,acronym:profile.acronym,email:u.email};
-   const value={terms:{version:CONSENT_VERSION,locale,acceptedBy:u.uid,acceptedAt:FieldValue.serverTimestamp()},billingMode:'subscription',uid:u.uid,profile:customerSnapshot,billingLegalName,stripeCustomerId:customer,applicationIds,subtotal,taxPolicy,declaredFiscalLine2,currency:'cad',priceIds:selected.map(i=>i.priceId),status:'pending_test',createdAt:FieldValue.serverTimestamp()};tx.create(ref,value);return value;
+   const value={terms:{version:CONSENT_VERSION,locale,acceptedBy:u.uid,acceptedAt:FieldValue.serverTimestamp()},billingMode:'subscription',uid:u.uid,profile:customerSnapshot,billingLegalName,stripeCustomerId:customer,applicationIds,subtotal,taxPolicy,declaredFiscalLine2,currency:'cad',priceIds:selected.map(i=>i.priceId),applicationPriceBindings,status:'pending_test',createdAt:FieldValue.serverTimestamp()};tx.create(ref,value);return value;
   });
   if(order.status!=='pending_test')return fail('ORDER_ALREADY_PAID',409);
   if(!sameDeclaredTaxAddress(order.taxPolicy,taxPolicy)||(order.declaredFiscalLine2??'')!==declaredFiscalLine2)return fail('ORDER_REQUIRES_REVIEW',409);
