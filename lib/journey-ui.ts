@@ -1,6 +1,24 @@
 import type { Locale } from '@/lib/i18n';
 import type { StageId, IndustryId } from '@/lib/transformation-types';
 
+export const heroJourney = {
+  es: {
+    lead: 'Ocho etapas para fortalecer la operación y la gestión de tu negocio, aplicables a distintas industrias. Empieza por la capacidad que necesitas mejorar.',
+    explore: 'Explorar las ocho etapas', industry: 'Ver mi industria', title: 'Elige tu punto de partida', note: 'Las etapas se conectan. No necesitas recorrerlas todas.',
+    stages: ['Eficiencia operativa', 'Indicadores', 'Metas y presupuestos', 'Perspectivas', 'Tableros', 'Desempeño', 'Reconocimiento', 'Estrategia y crecimiento'],
+  },
+  en: {
+    lead: 'Eight stages to strengthen how your business operates and is managed, across different industries. Start with the capability you need to improve.',
+    explore: 'Explore the eight stages', industry: 'See my industry', title: 'Choose your starting point', note: 'The stages connect. You do not need to go through all of them.',
+    stages: ['Operational efficiency', 'Indicators', 'Goals and budgets', 'Perspectives', 'Dashboards', 'Performance', 'Recognition', 'Strategy and growth'],
+  },
+  fr: {
+    lead: 'Huit étapes pour renforcer les opérations et la gestion de votre entreprise, dans différents secteurs. Commencez par la capacité que vous souhaitez améliorer.',
+    explore: 'Explorer les huit étapes', industry: 'Voir mon secteur', title: 'Choisissez votre point de départ', note: 'Les étapes sont reliées. Toutes ne sont pas nécessaires à votre parcours.',
+    stages: ['Efficacité opérationnelle', 'Indicateurs', 'Objectifs et budgets', 'Perspectives', 'Tableaux de bord', 'Performance', 'Reconnaissance', 'Stratégie et croissance'],
+  },
+} as const;
+
 export const journeyUi = {
   es: {
     transformation: 'Transformación empresarial', industries: 'Por industria', begin: 'Cómo empezamos', contact: 'Hablemos', portal: 'Portal del cliente', navigation: 'Navegación principal', menu: 'Abrir o cerrar menú',

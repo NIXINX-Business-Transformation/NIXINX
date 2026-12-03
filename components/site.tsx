@@ -8,8 +8,11 @@ import { PillarIcon } from '@/components/brand';
 import MarketingHeader from '@/components/marketing-header';
 import { JourneyHome, MarketingFooter } from '@/components/transformation-experience';
 import { executiveCopy } from '@/lib/executive-copy';
+import { heroJourney, stageIcons } from '@/lib/journey-ui';
+import { stageIds } from '@/lib/transformation-types';
 import { usePublicStory } from '@/components/use-public-story';
 import './public-story.css';
+import './hero-journey.css';
 
 type TurnstileClient={render:(element:HTMLElement,settings:Record<string,unknown>)=>string;reset?:()=>void};
 declare global {interface Window {turnstile?:TurnstileClient}}
@@ -44,7 +47,7 @@ function LeadForm({locale}:{locale:Locale}){
   </form>
 }
 export default function Site({locale}:{locale:Locale}){
-  const t=words[locale];const e=executiveCopy[locale];
+  const t=words[locale];const e=executiveCopy[locale];const journey=heroJourney[locale];
   const story=useRef<HTMLElement>(null);
   usePublicStory(story,locale);
   useEffect(()=>{document.documentElement.lang=locale},[locale]);
@@ -54,11 +57,14 @@ export default function Site({locale}:{locale:Locale}){
       <section className="hero executive-hero" id="top">
         <div className="hero-facade" aria-hidden="true"/>
         <div className="hero-copy"><div className="eyebrow"><span className="hero-rule"/>BUSINESS TRANSFORMATION</div>
-          <h1>{e.a}<br/><em>{e.b}</em></h1><p className="hero-lead">{e.lead}</p>
-          <div className="hero-actions"><a className="button primary" href="#capabilities">{e.platform} <span aria-hidden="true">→</span></a><a className="button subtle" href="#approach">{e.how}</a></div>
+          <h1>{e.a}<br/><em>{e.b}</em></h1><p className="hero-lead">{journey.lead}</p>
+          <div className="hero-actions"><Link className="button primary" href={`/${locale}/transformation`}>{journey.explore} <span aria-hidden="true">→</span></Link><Link className="button subtle" href={`/${locale}/industries`}>{journey.industry}</Link></div>
           <a className="hero-contact" href="#contact">{t.heroCta} ↗</a>
         </div>
-        <div className="hero-pillars">{e.pillars.map(([label,desc],i)=><div className="hero-pillar" key={label}><PillarIcon name={['integrate','optimize','measure','manage','scale'][i]}/><strong>{label}</strong><span>{desc}</span></div>)}</div>
+        <div className="nx-hero-map">
+          <div className="nx-hero-map-heading"><strong id="hero-stages-title">{journey.title}</strong><span>{journey.note}</span></div>
+          <nav className="hero-pillars nx-hero-stages" aria-labelledby="hero-stages-title">{stageIds.map((id,i)=><Link className="hero-pillar" key={id} href={`/${locale}/transformation/${id}`}><span className="nx-hero-stage-icon"><small>{String(i+1).padStart(2,'0')}</small><PillarIcon name={stageIcons[id]}/></span><strong>{journey.stages[i]}</strong></Link>)}</nav>
+        </div>
       </section>
       <JourneyHome locale={locale}/>
       <section className="section contact" id="contact"><div><span className="tag">{t.contactTag}</span><h2>{t.contactTitle}</h2><p>{t.contactDesc}</p><div className="contact-deco"><div className="contact-pulse"/>NIXINX <span>·</span> BUSINESS TRANSFORMATION</div></div><LeadForm locale={locale}/></section>

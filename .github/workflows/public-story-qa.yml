@@ -6,6 +6,7 @@ on:
       - 'components/use-public-story.ts'
       - 'components/public-story.css'
       - 'components/marketing-header.tsx'
+      - 'components/hero-journey.css'
       - 'components/transformation-*'
       - 'components/use-journey-motion.ts'
       - 'lib/transformation-*'

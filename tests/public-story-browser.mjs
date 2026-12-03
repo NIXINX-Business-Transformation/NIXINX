@@ -20,9 +20,13 @@ async function frame(page) {
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
 }
 async function render(page, path) {
-  const response = await page.goto(base + path);
+  // Cold local image optimization must not block DOM/layout assertions. Check
+  // required photos explicitly in oneLaptopView instead of waiting for every
+  // eager asset in the document to dispatch the window load event.
+  const response = await page.goto(base + path, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   assert.equal(response?.status(), 200, `route ${path} renders`);
   await page.locator('.nx-experience').waitFor();
+  await page.evaluate(() => document.fonts.ready);
   await frame(page);
 }
 async function layout(page, name) {
@@ -41,13 +45,23 @@ async function layout(page, name) {
   assert.deepEqual(result.clippedHeadings, [], `${name}: chapter headings do not clip`);
 }
 async function jumpToChapter(page, stage) {
-  await page.evaluate(id => {
-    document.documentElement.style.scrollBehavior = 'auto';
-    const chapter = document.getElementById(`stage-${id}`);
-    const headerHeight = document.querySelector('.site-header').getBoundingClientRect().height;
-    const railHeight = document.querySelector('.nx-chapter-rail')?.getBoundingClientRect().height ?? 0;
-    window.scrollTo(0, chapter.getBoundingClientRect().top + window.scrollY - headerHeight - railHeight);
-  }, stage);
+  // Exercise the visitor's anchor navigation, including the real interaction
+  // between scroll-padding and scroll-margin. Manual scrollTo would hide bugs.
+  const hash = `#stage-${stage}`;
+  await page.locator(`.nx-chapter-rail nav a[href="${hash}"]`).click();
+  await page.waitForURL(url => url.hash === hash, { waitUntil: 'domcontentloaded' });
+  await page.evaluate(() => new Promise(resolve => {
+    let lastY = window.scrollY;
+    let stableFrames = 0;
+    const settle = () => {
+      const y = window.scrollY;
+      stableFrames = Math.abs(y - lastY) < .1 ? stableFrames + 1 : 0;
+      lastY = y;
+      if (stableFrames >= 3) resolve();
+      else requestAnimationFrame(settle);
+    };
+    requestAnimationFrame(settle);
+  }));
   await frame(page);
 }
 async function chapterContent(page) {
@@ -65,22 +79,45 @@ async function chapterContent(page) {
     assert.ok((await chapter.locator('.nx-chapter-value p').innerText()).trim().length > 25, `${stage}: added value explained`);
   }
 }
+async function changeComparison(page, index, label, revealControl = false) {
+  const button = page.locator('#stage-operations .nx-view-options button').nth(index);
+  // A touch visitor may need to scroll to reach the controls. Establish the
+  // baseline after that intentional scroll, then measure only the state change.
+  if (revealControl) await button.scrollIntoViewIfNeeded();
+  await frame(page);
+  const before = await page.evaluate(() => window.scrollY);
+  await button.click();
+  await page.waitForFunction(index => document.querySelectorAll('#stage-operations .nx-view-options button')[index].getAttribute('aria-pressed') === 'true', index);
+  await frame(page);
+  const after = await page.evaluate(() => window.scrollY);
+  assert.ok(Math.abs(after - before) < 1, `${label}: changing comparison preserves scroll (${before} → ${after})`);
+  assert.equal(await page.locator(index === 1 ? '#stage-operations .nxv-kitchen' : '#stage-operations .nxv-phone').count(), 1, `${label}: selected comparison renders`);
+}
+async function laptopChapterBounds(page, stage, label) {
+  const result = await page.locator(`#stage-${stage}`).evaluate(chapter => {
+    const header = document.querySelector('.site-header').getBoundingClientRect();
+    const rail = document.querySelector('.nx-chapter-rail').getBoundingClientRect();
+    return { top: Math.max(header.bottom, rail.bottom), height: innerHeight,
+      pieces: ['.nx-chapter-heading', '.nx-photo', '.nx-comparison', '.nx-chapter-value'].map(selector => {
+        const r = chapter.querySelector(selector).getBoundingClientRect();
+        return { selector, top: r.top, bottom: r.bottom };
+      }) };
+  });
+  for (const piece of result.pieces) assert.ok(piece.top >= result.top - 2 && piece.bottom <= result.height + 2, `${label}: ${piece.selector} fits one laptop view after clicking its chapter link (${JSON.stringify(result)})`);
+}
 async function oneLaptopView(page, locale) {
   for (const stage of stages) {
     await jumpToChapter(page, stage);
     const image = page.locator(`#stage-${stage} .nx-photo img`);
     await image.evaluate(img => img.decode());
     assert.ok(await image.evaluate(img => img.naturalWidth > 0), `${locale}/${stage}: photo loads`);
-    const result = await page.locator(`#stage-${stage}`).evaluate(chapter => {
-      const header = document.querySelector('.site-header').getBoundingClientRect();
-      const rail = document.querySelector('.nx-chapter-rail').getBoundingClientRect();
-      return { top: Math.max(header.bottom, rail.bottom), height: innerHeight,
-        pieces: ['.nx-chapter-heading', '.nx-photo', '.nx-comparison', '.nx-chapter-value'].map(selector => {
-          const r = chapter.querySelector(selector).getBoundingClientRect();
-          return { selector, top: r.top, bottom: r.bottom };
-        }) };
-    });
-    for (const piece of result.pieces) assert.ok(piece.top >= result.top - 2 && piece.bottom <= result.height + 2, `${locale}/${stage}: ${piece.selector} fits one laptop view below navigation (${JSON.stringify(result)})`);
+    await laptopChapterBounds(page, stage, `${locale}/${stage}`);
+    if (stage === 'operations') {
+      await changeComparison(page, 1, `${locale}/laptop/orders`);
+      await laptopChapterBounds(page, stage, `${locale}/${stage}/orders`);
+      await changeComparison(page, 0, `${locale}/laptop/routine`);
+      await laptopChapterBounds(page, stage, `${locale}/${stage}/routine`);
+    }
   }
 }
 async function mobileMenu(page, locale) {
@@ -109,7 +146,15 @@ for (const engine of engines) {
       for (const [width, height] of sizes) {
         await page.setViewportSize({ width, height });
         await render(page, `/${locale}`);
-        assert.equal(await page.locator('.hero-pillars .hero-pillar').count(), 5, 'approved hero keeps its five pillars');
+        assert.equal(await page.locator('.hero-pillars .hero-pillar').count(), 8, 'hero provides eight transformation entries');
+        assert.deepEqual(await page.locator('.hero-pillars .hero-pillar').evaluateAll(links => links.map(link => link.getAttribute('href'))), stages.map(stage => `/${locale}/transformation/${stage}`), 'hero links follow the eight-stage journey in order');
+        if (width === 1366 && height === 768) {
+          const entries = await page.locator('.hero-pillars .hero-pillar').evaluateAll(links => links.map(link => {
+            const r = link.getBoundingClientRect();
+            return { text: link.textContent, top: r.top, bottom: r.bottom, visible: r.width > 0 && r.height > 0, clips: link.scrollWidth > link.clientWidth + 1 };
+          }));
+          for (const entry of entries) assert.ok(entry.visible && entry.top >= 0 && entry.bottom <= height + 2 && !entry.clips, `${locale}: hero stage entry fits one laptop view (${JSON.stringify(entry)})`);
+        }
         assert.equal(await page.locator('.site-header .nav-login').count(), 1, 'client portal stays available');
         assert.ok(await page.locator('.hero-facade').evaluate(el => getComputedStyle(el).backgroundImage.includes('nixinx-hero-facade.webp')), 'approved facade asset remains unchanged');
         assert.equal(await page.locator('.nx-path').count(), 2, 'two distinct discovery routes');
@@ -201,12 +246,8 @@ for (const engine of engines) {
         assert.equal(await page.evaluate(() => innerWidth), width, 'viewport matches touch device width');
         await layout(page, `rotation ${width}x${height}`);
         await jumpToChapter(page, 'operations');
-        const variants = page.locator('#stage-operations .nx-view-options button');
-        await variants.nth(1).click();
-        assert.equal(await variants.nth(1).getAttribute('aria-pressed'), 'true');
-        assert.equal(await page.locator('#stage-operations .nxv-kitchen').count(), 1, 'orders comparison shows KDS');
-        await variants.nth(0).click();
-        assert.equal(await page.locator('#stage-operations .nxv-phone').count(), 1, 'routine comparison shows task phone');
+        await changeComparison(page, 1, `touch ${width}x${height}/orders`, true);
+        await changeComparison(page, 0, `touch ${width}x${height}/routine`, true);
         console.log('PASS', engine.name(), 'touch rotation / comparison control', width, height);
       }
       await ctx.close();

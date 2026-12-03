@@ -26,6 +26,10 @@ function Arrow({ className = '' }: { className?: string }) {
   return <svg className={className} viewBox="0 0 48 24" fill="none" aria-hidden="true"><path d="M2 12h42M34 3l10 9-10 9" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 }
 
+function LinkArrow() {
+  return <svg className="nx-link-arrow" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 18 12-12M6 6h12v12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+}
+
 function Photo({ id, locale, industry, priority = false }: { id: StageId; locale: Locale; industry?: IndustryId; priority?: boolean }) {
   const alt = industry ? `${photoAlt[locale][id]} ${industryShort[locale][industry]}.` : photoAlt[locale][id];
   return <figure className="nx-photo" data-journey-reveal="photo">
@@ -36,7 +40,7 @@ function Photo({ id, locale, industry, priority = false }: { id: StageId; locale
 
 function IndustryLinks({ locale, stage }: { locale: Locale; stage?: StageId }) {
   const c = journeyUi[locale];
-  return <div className="nx-industry-links">{industryIds.map(id => <Link key={id} href={`/${locale}/industries/${id}${stage ? `#stage-${stage}` : ''}`}><span>{industryShort[locale][id]}</span><span aria-hidden="true">↗</span></Link>)}</div>;
+  return <div className="nx-industry-links">{industryIds.map(id => <Link key={id} href={`/${locale}/industries/${id}${stage ? `#stage-${stage}` : ''}`}><span>{industryShort[locale][id]}</span><span aria-hidden="true"><LinkArrow /></span></Link>)}</div>;
 }
 
 function Chapter({ stage, index, locale, industry, detail = false }: { stage: TransformationStage; index: number; locale: Locale; industry?: IndustryId; detail?: boolean }) {
@@ -66,7 +70,7 @@ function Chapter({ stage, index, locale, industry, detail = false }: { stage: Tr
         <p className="nx-demo-note">{c.dataNote}</p>
       </div>
     </div>
-    <div className="nx-chapter-value" data-journey-reveal="value"><div><span className="nx-kicker">{c.addedValue}</span><p>{context?.value ?? stage.value}</p></div>{!detail && <Link className="nx-text-link" href={stageHref}>{c.detail}<span aria-hidden="true">↗</span></Link>}</div>
+    <div className="nx-chapter-value" data-journey-reveal="value"><div><span className="nx-kicker">{c.addedValue}</span><p>{context?.value ?? stage.value}</p></div>{!detail && <Link className="nx-text-link" href={stageHref}>{c.detail}<span aria-hidden="true"><LinkArrow /></span></Link>}</div>
   </section>;
 }
 
@@ -92,10 +96,10 @@ export function JourneyHome({ locale }: { locale: Locale }) {
     <section className="nx-path-section nx-shell" id="capabilities"><div className="nx-section-top" data-journey-reveal="heading"><div><span className="nx-kicker">{c.overview}</span><h2>{c.choose}</h2></div><p>{c.chooseText}</p></div>
       <div className="nx-path-grid"><Link className="nx-path nx-path-transformation" href={`/${locale}/transformation`} data-journey-reveal="heading"><span className="nx-path-number">01 / 08</span><PillarIcon name="scale" /><span className="nx-kicker">{c.transformation}</span><h3>{c.pathOne}</h3><p>{c.pathOneText}</p><span className="nx-path-cta">{c.explore}<Arrow /></span></Link><Link className="nx-path nx-path-industry" href={`/${locale}/industries`} data-journey-reveal="comparison"><Image src="/images/journey/operations.webp" alt={photoAlt[locale].operations} fill sizes="(max-width: 740px) 100vw, 50vw" /><div><span className="nx-kicker">{c.industries}</span><h3>{c.pathTwo}</h3><p>{c.pathTwoText}</p><span className="nx-path-cta">{c.exploreIndustry}<Arrow /></span></div></Link></div>
     </section>
-    <section className="nx-stage-map-section nx-shell"><div className="nx-section-top" data-journey-reveal="heading"><div><span className="nx-kicker">{c.transformation}</span><h2>{c.chapters}</h2></div><p>{c.chaptersText}</p></div><div className="nx-stage-map">{stages.map((stage, i) => <Link key={stage.id} href={`/${locale}/transformation/${stage.id}`} className="nx-map-item" data-journey-reveal="heading"><span className="nx-map-number">{number(i)}</span><PillarIcon name={stageIcons[stage.id]} /><h3>{stage.title}</h3><p>{stage.value}</p><span className="nx-map-action" aria-hidden="true">↗</span></Link>)}</div></section>
+    <section className="nx-stage-map-section nx-shell"><div className="nx-section-top" data-journey-reveal="heading"><div><span className="nx-kicker">{c.transformation}</span><h2>{c.chapters}</h2></div><p>{c.chaptersText}</p></div><div className="nx-stage-map">{stages.map((stage, i) => <Link key={stage.id} href={`/${locale}/transformation/${stage.id}`} className="nx-map-item" data-journey-reveal="heading"><span className="nx-map-number">{number(i)}</span><PillarIcon name={stageIcons[stage.id]} /><h3>{stage.title}</h3><p>{stage.value}</p><span className="nx-map-action" aria-hidden="true"><LinkArrow /></span></Link>)}</div></section>
     <section className="nx-context-section nx-shell" id="industries"><div data-journey-reveal="heading"><span className="nx-kicker">{c.industries}</span><h2>{c.context}</h2><p className="nx-lead">{c.contextText}</p></div><IndustryLinks locale={locale} /></section>
     <section className="nx-accompany nx-shell" id="begin"><div className="nx-section-top" data-journey-reveal="heading"><div><span className="nx-kicker">NIXINX</span><h2>{c.accompany}</h2></div><p>{c.accompanyText}</p></div><div className="nx-method">{c.methodSteps.map(([title, text], i) => <article key={title} data-journey-reveal="heading"><span>{number(i)}</span><h3>{title}</h3><p>{text}</p></article>)}</div></section>
-    <section className="nx-start nx-shell" id="results" data-journey-reveal="heading"><div><span className="nx-kicker">{c.firstStep}</span><h2>{c.startHeadline}</h2><p>{c.startText}</p></div><div className="nx-start-actions"><a className="button primary" href="#contact">{c.startCta}<span aria-hidden="true">↗</span></a><Link className="nx-text-link" href={`/${locale}/assessment`}>{c.assessment}<span aria-hidden="true">→</span></Link></div></section>
+    <section className="nx-start nx-shell" id="results" data-journey-reveal="heading"><div><span className="nx-kicker">{c.firstStep}</span><h2>{c.startHeadline}</h2><p>{c.startText}</p></div><div className="nx-start-actions"><a className="button primary" href="#contact">{c.startCta}<span aria-hidden="true"><LinkArrow /></span></a><Link className="nx-text-link" href={`/${locale}/assessment`}>{c.assessment}<span aria-hidden="true">→</span></Link></div></section>
   </div>;
 }
 
@@ -119,7 +123,7 @@ export function JourneyPage({ locale, industry }: { locale: Locale; industry?: I
     {context && <div className="nx-context-line nx-shell"><span>{context.current}</span><Arrow /><strong>{context.potential}</strong></div>}
     <ChapterRail locale={locale} active={active} industry={industry} reduced={reduced} setReduced={setReduced} />
     <div className="nx-chapters">{stages.map((stage, i) => <Chapter key={stage.id} stage={stage} index={i} locale={locale} industry={industry} />)}</div>
-    <section className="nx-end nx-shell"><div data-journey-reveal="heading"><span className="nx-kicker">{c.closing}</span><h2>{c.startHeadline}</h2><p>{c.closingText}</p><Link className="button primary" href={`/${locale}#contact`}>{c.startCta}<span aria-hidden="true">↗</span></Link></div><div><span className="nx-kicker">{industry ? c.related : c.seeContext}</span><IndustryLinks locale={locale} /></div></section>
+    <section className="nx-end nx-shell"><div data-journey-reveal="heading"><span className="nx-kicker">{c.closing}</span><h2>{c.startHeadline}</h2><p>{c.closingText}</p><Link className="button primary" href={`/${locale}#contact`}>{c.startCta}<span aria-hidden="true"><LinkArrow /></span></Link></div><div><span className="nx-kicker">{industry ? c.related : c.seeContext}</span><IndustryLinks locale={locale} /></div></section>
   </main><MarketingFooter locale={locale} /></>;
 }
 
@@ -140,7 +144,7 @@ export function StagePage({ locale, stageId, industry }: { locale: Locale; stage
     <section className="nx-build nx-shell"><div className="nx-section-top" data-journey-reveal="heading"><div><span className="nx-kicker">{stage.discipline}</span><h2>{c.practical}</h2></div></div><div className="nx-build-steps">{stage.steps.map((step, i) => <article key={step.title} data-journey-reveal="heading"><span className="nx-step-index">{number(i)}</span><h3>{step.title}</h3><p>{step.body}</p></article>)}</div></section>
     <section className="nx-example nx-shell"><PillarIcon name={stageIcons[stage.id]} /><div data-journey-reveal="heading"><span className="nx-kicker">{c.example}</span><h2>{context ? industryShort[locale][industry!] : stage.example.label}</h2><p>{context?.example ?? stage.example.detail}</p></div></section>
     {stage.id === 'operations' && <section className="nx-tools nx-shell"><h2>{c.operationTools}</h2><div className="nx-scenario-detail"><article data-journey-reveal="heading"><span className="nx-step-index">01</span><h3>{c.market}</h3><p>{c.marketText}</p></article><article data-journey-reveal="comparison"><span className="nx-step-index">02</span><h3>{c.own}</h3><p>{c.ownText}</p></article></div></section>}
-    <section className="nx-connect nx-shell"><div data-journey-reveal="heading"><span className="nx-kicker">{c.connection}</span><h2>{index < 7 ? stages[index + 1].title : c.closing}</h2><p>{stage.next}</p>{index < 7 ? <Link className="button primary" href={detailHref(stageIds[index + 1])}>{c.next}<span aria-hidden="true">→</span></Link> : <Link className="button primary" href={`/${locale}#contact`}>{c.startCta}<span aria-hidden="true">↗</span></Link>}</div><div><span className="nx-kicker">{c.seeContext}</span><IndustryLinks locale={locale} stage={stage.id} /></div></section>
+    <section className="nx-connect nx-shell"><div data-journey-reveal="heading"><span className="nx-kicker">{c.connection}</span><h2>{index < 7 ? stages[index + 1].title : c.closing}</h2><p>{stage.next}</p>{index < 7 ? <Link className="button primary" href={detailHref(stageIds[index + 1])}>{c.next}<span aria-hidden="true">→</span></Link> : <Link className="button primary" href={`/${locale}#contact`}>{c.startCta}<span aria-hidden="true"><LinkArrow /></span></Link>}</div><div><span className="nx-kicker">{c.seeContext}</span><IndustryLinks locale={locale} stage={stage.id} /></div></section>
     <nav className="nx-detail-nav nx-shell" aria-label={c.currentChapter}>{index > 0 ? <Link href={detailHref(stageIds[index - 1])}>← {c.previous}</Link> : <span />}<Link href={`${route}#stage-${stageId}`}>{c.all}</Link><span>{number(index)} / 08</span></nav>
   </main><MarketingFooter locale={locale} /></>;
 }

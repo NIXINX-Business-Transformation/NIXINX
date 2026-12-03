@@ -27,7 +27,7 @@ Locales: Spanish, English and French. Each industry follows the same order while
 8. Growth: use evidence and resource constraints to set priorities and build a repeatable operating model.
 
 ## Visual acceptance criteria
-The homepage hero JSX, hero photo, executive copy, brand components and global hero styles remain unchanged. Original photo SHA-256:
+The homepage building photo, N composition, headline styling, brand components and global hero styles remain unchanged. Alain subsequently authorized adapting the introductory text and replacing the five bottom pillars with eight stage shortcuts. The hero now explains that the stages apply across industries and that visitors can start with the capability they need to improve, without completing every stage. The eight shortcuts preserve the agreed sequence and link directly to their detailed explanation. Original photo SHA-256:
 `42198be285a00fa0e05c9debeeb8ddc0ccf12ededb1267c89216a4abcdf3ca25`.
 
 Each journey chapter pairs a professional photographic scene with an explicitly labelled current scenario, an arrow, a possible future scenario, and one statement of added value. The central idea fits a typical laptop viewport; supporting explanation has its own page. At narrow widths the layout flows vertically without clipping.
@@ -63,6 +63,21 @@ TypeScript/build and deployed-preview results are recorded in the implementation
 - `npm run typecheck`: passed.
 - `npm run build`: passed; 37 static pages. The pre-existing global stylesheet emits an Autoprefixer warning about `end` versus `flex-end`; the stylesheet is unchanged.
 - HTTP checks against the built local app: 45 rendered routes across three languages passed, with one H1 per page, all eight chapters and their photographic elements present on each journey, legacy redirects resolving, and unknown chapter/industry paths returning 404.
-- The original hero JSX and LeadForm match the previous commit verbatim; the original facade, executive copy and brand components are unchanged.
+- In the initial complete preview, the original hero JSX and LeadForm matched the previous commit verbatim. The later, explicitly requested hero introduction, CTAs and eight shortcuts are scoped in `hero-journey.css`; the original facade, main headline, global hero styles, LeadForm and brand components are unchanged.
 - Browser QA and deployed visual review follow the preview build. They do not submit forms or call customer APIs.
+
+### Deployed visual review
+The first complete journey deployment reached READY for commit `e4c09edc5187fed0219c106bf53ae32c904cf9e6`. The corporate build workflow passed. Browser review verified the original homepage composition, the operational checklist and kitchen-order comparison, and the dedicated management-information explanation.
+
+The review identified a doubled anchor offset: document scroll padding and chapter scroll margin both reserved the full header area. Chapter anchors now account for the existing document padding and the sticky chapter rail. Link arrows use SVG to render consistently with the existing line icons. The browser gate checks actual chapter-link navigation as well as laptop composition.
+
+## Contextual advisor — next integration
+During preview review, Alain specified that the future advisor must follow the visitor's current subject and industry. This is a requirement for the subsequent advisor integration; this preview does not activate an AI service or consumption.
+
+- Context is explicit: locale, current page, active chapter and selected industry. The eight stage IDs and four industry IDs already provide stable identifiers.
+- Operational efficiency discussions focus on processes, roles, coordination and traceability. Indicator discussions explain what to measure, the measurement period and the management question being answered. Restaurant discussions use restaurant scenarios and the relevant chapter together.
+- A route or chapter change updates the current context without discarding the ongoing conversation. The advisor can connect the previous topic to the next stage, while respecting an explicit question from the visitor.
+- Responses draw on approved commercial content for that context. Missing evidence triggers clarification or referral; the advisor must not invent product capabilities, client results, prices, delivery dates or contractual commitments.
+- The interface identifies the current context and offers a few useful starter questions. It remains unobtrusive and does not start audio or a conversation automatically.
+- Acceptance examples: opening measurement inside restaurants combines the measurement concept with kitchen/service examples; switching to staffing preserves the discussion while changing the examples; a request for an unapproved price produces a referral rather than an invented quote.
 
