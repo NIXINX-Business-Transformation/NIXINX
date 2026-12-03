@@ -1,11 +1,30 @@
-import Link from 'next/link';
-import {notFound} from 'next/navigation';
-import {isLocale,words} from '@/lib/i18n';
-import {BrandMark,Wordmark} from '@/components/brand';
-const details={
-en:{back:'Back to NIXINX',before:'Starting point',after:'Target scenario',scope:'A managed service, not just a software license. Scope, technical requirements and availability are agreed with your business. On-site work requires separate confirmation.',cta:'Discuss your project',assessment:'Restaurant assessment',solutions:'Related solutions',pairs:[['Disconnected systems and repeated manual entry','Connected workflows where compatible'],['Spreadsheets and inconsistent routines','Structured purchasing, inventory and operational follow-up'],['Reports assembled by hand','Reliable information from agreed sources'],['Limited visibility into results','Relevant indicators and trends'],['Goals without consistent follow-up','Clear priorities, targets and initiatives'],['Change without a clear plan','A phased implementation with agreed responsibilities']]},
-es:{back:'Volver a NIXINX',before:'Situación inicial',after:'Escenario objetivo',scope:'Un servicio gestionado, no solo una licencia de software. Acordamos alcance, requisitos técnicos y disponibilidad con tu empresa. El trabajo presencial requiere confirmación independiente.',cta:'Conversemos sobre tu proyecto',assessment:'Diagnóstico para restaurantes',solutions:'Soluciones relacionadas',pairs:[['Sistemas aislados y captura repetitiva','Procesos conectados cuando sean compatibles'],['Hojas de cálculo y rutinas inconsistentes','Compras, inventario y seguimiento estructurados'],['Reportes elaborados manualmente','Información confiable de fuentes acordadas'],['Visibilidad limitada de resultados','Indicadores relevantes y tendencias'],['Metas sin seguimiento consistente','Prioridades, objetivos e iniciativas claras'],['Cambios sin un plan claro','Implementación por etapas con responsabilidades acordadas']]},
-fr:{back:'Retour à NIXINX',before:'Situation initiale',after:'Situation cible',scope:'Un service géré, pas seulement une licence. La portée, les exigences techniques et la disponibilité sont convenues avec votre entreprise. Les interventions sur place nécessitent une confirmation distincte.',cta:'Parlons de votre projet',assessment:'Diagnostic pour restaurants',solutions:'Solutions connexes',pairs:[['Systèmes isolés et saisies répétitives','Processus connectés lorsque compatibles'],['Tableurs et routines incohérentes','Achats, stocks et suivis structurés'],['Rapports manuels','Informations fiables de sources convenues'],['Visibilité limitée des résultats','Indicateurs pertinents et tendances'],['Objectifs sans suivi régulier','Priorités, objectifs et initiatives clairs'],['Changements sans plan clair','Implantation progressive avec responsabilités convenues']]}
-};
-export default async function Detail({params}:{params:Promise<{locale:string;id:string}>}){
-const {locale,id}=await params;if(!isLocale(locale)||!/^[0-5]$/.test(id))notFound();const i=Number(id),t=words[locale],c=details[locale];const industry=true;if(industry&&i>=t.industries.length)notFound();const title=industry?t.industries[i]:t.capabilities[i][0];const desc=industry?t.industriesDesc:t.capabilities[i][2];return <><header style={{background:'#081210',color:'#fff',padding:'22px 6%',display:'flex',alignItems:'center',justifyContent:'space-between',gap:16}}><Link href={`/${locale}`} className="logo"><BrandMark/><Wordmark/></Link><Link href={`/${locale}`}>{c.back} ←</Link></header><main><section style={{background:'#18282B',color:'#F6FAF9',padding:'clamp(48px,8vw,120px) 7%'}}><span className="tag" style={{color:'#83DFC7'}}>NIXINX · BUSINESS TRANSFORMATION</span><h1 style={{fontSize:'clamp(38px,6vw,76px)',maxWidth:900,margin:'20px 0'}}>{title}</h1><p style={{color:'#D8E5E0',maxWidth:760,fontSize:19}}>{desc}</p><Link className="button primary" href={`/${locale}#contact`}>{c.cta} ↗</Link></section><section className="section"><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,280px),1fr))',gap:20}}>{(industry?[0,2,4]:[i]).map(n=><article key={n} style={{border:'1px solid #D8E5E0',padding:28,borderRadius:12}}><span className="tag">{c.before}</span><h3>{c.pairs[n][0]}</h3><hr style={{border:0,borderTop:'1px solid #D8E5E0'}}/><span className="tag">{c.after}</span><h3>{c.pairs[n][1]}</h3></article>)}</div><p style={{marginTop:28}}>{c.scope}</p>{industry&&i===0&&<Link className="button primary" href={`/${locale}/assessment`}>{c.assessment} ↗</Link>}</section><section className="section" style={{background:'#F5F7F6'}}><h2>{c.solutions}</h2><div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,240px),1fr))',gap:16}}>{t.capabilities.map(([name],n)=><Link key={name} href={`/${locale}/solutions/${n}`} style={{padding:20,background:'white',border:'1px solid #D8E5E0',borderRadius:10}}>{name} ↗</Link>)}</div></section></main></>}
+import type { Metadata } from 'next';
+import { notFound, redirect } from 'next/navigation';
+import { JourneyPage } from '@/components/transformation-experience';
+import { isLocale, locales } from '@/lib/i18n';
+import { industryJourneys } from '@/lib/industry-journey-copy';
+import { industryIds, type IndustryId } from '@/lib/transformation-types';
+
+export function generateStaticParams() {
+  return locales.flatMap(locale => industryIds.map(id => ({ locale, id })));
+}
+
+export async function generateMetadata({ params }: { params: Promise<{ locale: string; id: string }> }): Promise<Metadata> {
+  const { locale, id } = await params;
+  if (!isLocale(locale) || !industryIds.includes(id as IndustryId)) return {};
+  const content = industryJourneys[locale][id as IndustryId];
+  return {
+    title: content.title,
+    description: content.lead,
+    alternates: { canonical: `/${locale}/industries/${id}`, languages: { en: `/en/industries/${id}`, es: `/es/industries/${id}`, fr: `/fr/industries/${id}` } },
+  };
+}
+
+export default async function Page({ params }: { params: Promise<{ locale: string; id: string }> }) {
+  const { locale, id } = await params;
+  if (!isLocale(locale)) notFound();
+  // Preserve links shared with earlier preview versions.
+  if (/^[0-3]$/.test(id)) redirect(`/${locale}/industries/${industryIds[Number(id)]}`);
+  if (!industryIds.includes(id as IndustryId)) notFound();
+  return <JourneyPage locale={locale} industry={id as IndustryId} />;
+}
