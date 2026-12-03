@@ -60,6 +60,7 @@ export function usePublicStory(ref:RefObject<HTMLElement|null>,locale:string){
     if(window.innerHeight>=560)add(items,'left',false,true);
     else for(const el of items)add([el],'left');
    }
+   for(const stage of root.querySelectorAll<HTMLElement>('.nx-journey-stage')){for(const sel of ['.nx-journey-heading','.nx-before','.nx-arrow','.nx-after','.nx-journey-value']){const el=stage.querySelector<HTMLElement>(sel);if(el)add([el],sel==='.nx-before'?'right':sel==='.nx-after'?'left':'up');}}
    const radar=root.querySelector<HTMLElement>('.radar');if(radar)add([radar],'orbit',true);
    lastY=window.scrollY;
    if(lastY>72)root.dataset.storyHero='exit';
